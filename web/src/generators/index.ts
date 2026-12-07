@@ -1,0 +1,44 @@
+import type { Rng } from "../rng";
+import type { Problem, TierId } from "../types";
+import { makeAlgebra1 } from "./algebra1";
+import { makeAlgebra2 } from "./algebra2";
+import { makeArithmetic, type ArithmeticOptions } from "./arithmetic";
+import { makeCalculus } from "./calculus";
+import { makeGeometry } from "./geometry";
+import { makeLinearAlgebra } from "./linearAlgebra";
+import { makePreAlgebra } from "./preAlgebra";
+import { makePrecalculus } from "./precalculus";
+import { makeRoots } from "./roots";
+import { makeTrigonometry } from "./trigonometry";
+
+export type { ArithmeticOptions, Op } from "./arithmetic";
+export { validateArithmeticOptions, ADD_DIGIT_MAX, MUL_DIGIT_MAX, DIVIDEND_MIN, DIVIDEND_MAX } from "./arithmetic";
+
+export function makeProblem(tierId: TierId, rng: Rng, options?: Partial<ArithmeticOptions>): Problem {
+  switch (tierId) {
+    case "arithmetic":
+      return makeArithmetic(rng, options ?? {});
+    case "roots":
+      return makeRoots(rng);
+    case "pre-algebra":
+      return makePreAlgebra(rng);
+    case "algebra-1":
+      return makeAlgebra1(rng);
+    case "algebra-2":
+      return makeAlgebra2(rng);
+    case "geometry":
+      return makeGeometry(rng);
+    case "trigonometry":
+      return makeTrigonometry(rng);
+    case "precalculus":
+      return makePrecalculus(rng);
+    case "calculus":
+      return makeCalculus(rng);
+    case "linear-algebra":
+      return makeLinearAlgebra(rng);
+    default: {
+      const unknown: never = tierId;
+      throw new Error(`Unknown tier ${String(unknown)}`);
+    }
+  }
+}

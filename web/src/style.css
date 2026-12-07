@@ -1,0 +1,422 @@
+:root {
+  --bg: #070a08;
+  --fg: #8dffb0;
+  --dim: #3d8f5a;
+  --accent: #8dffb0;
+  --line: #1e3a28;
+  --panel: #0c120e;
+  --warn: #ff6b6b;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+  font-size: 16px;
+  line-height: 1.45;
+  text-shadow: 0 0 8px rgba(120, 255, 170, 0.22);
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  background: repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0.16) 0 1px, transparent 1px 3px);
+  opacity: 0.45;
+}
+
+.terminal {
+  position: relative;
+  z-index: 1;
+  height: 100dvh;
+  max-width: 760px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  padding:
+    max(12px, env(safe-area-inset-top))
+    max(14px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom))
+    max(14px, env(safe-area-inset-left));
+  min-width: 0;
+}
+
+.term-bar,
+.status {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.term-bar {
+  letter-spacing: 0.14em;
+  color: var(--dim);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+}
+
+.status {
+  color: var(--accent);
+  margin-bottom: 8px;
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-right: 4px;
+}
+
+.log,
+.banner pre {
+  margin: 0 0 0.75rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font: inherit;
+}
+
+.banner {
+  overflow-x: auto;
+  text-align: center;
+}
+
+.banner pre {
+  display: inline-block;
+  text-align: left;
+  font-size: clamp(8px, 2.15vw, 16px);
+  line-height: 1.15;
+}
+
+.stage {
+  margin: 4px 0 8px;
+  min-width: 0;
+}
+
+.stage[hidden] {
+  display: none;
+}
+
+.figure {
+  margin: 0;
+}
+
+.figure figcaption,
+.expr-card p {
+  margin: 0;
+}
+
+.expr-card {
+  border: 1px solid var(--line);
+  padding: 12px 16px;
+  font-size: clamp(1.2rem, 4vw, 1.8rem);
+  line-height: 1.3;
+}
+
+.expr-card p + p {
+  margin-top: 6px;
+}
+
+.fig {
+  width: 100%;
+  max-width: 420px;
+  height: auto;
+  display: block;
+}
+
+.fig .axis {
+  stroke: currentColor;
+  stroke-width: 1;
+  opacity: 0.35;
+  fill: none;
+}
+
+.fig .curve,
+.fig .fill {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.fig .fill {
+  fill: rgba(141, 255, 176, 0.08);
+}
+
+.fig .tangent {
+  fill: none;
+  stroke: #ffd27a;
+  stroke-width: 2;
+}
+
+.fig .ghost {
+  fill: none;
+  stroke: #d7a4ff;
+  stroke-width: 2;
+}
+
+.fig .mark {
+  fill: currentColor;
+  stroke: none;
+}
+
+.fig text {
+  fill: currentColor;
+  font: 13px ui-monospace, monospace;
+}
+
+.matrix-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.matrix {
+  border-collapse: collapse;
+  border-left: 2px solid currentColor;
+  border-right: 2px solid currentColor;
+}
+
+.matrix td {
+  padding: 4px 10px;
+  min-width: 2.4rem;
+  text-align: right;
+}
+
+.matrix-op {
+  opacity: 0.8;
+}
+
+.composer {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+.prompt {
+  color: var(--accent);
+}
+
+.composer input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  color: inherit;
+  border: none;
+  font: inherit;
+  padding: 8px 0;
+  caret-color: var(--accent);
+}
+
+.composer button,
+.choices button {
+  min-height: 44px;
+  background: transparent;
+  color: inherit;
+  border: 1px solid var(--line);
+  font: inherit;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+body.tier-2 {
+  --accent: #ffd27a;
+}
+
+body.tier-2 .expr-card {
+  color: #ffd27a;
+}
+
+body.tier-3 {
+  --line: #245866;
+}
+
+body.tier-3 .prompt,
+body.tier-3 .composer input {
+  caret-color: #7ad7ff;
+}
+
+body.tier-3 .log {
+  color: #d7ffe4;
+}
+
+body.tier-4 .terminal {
+  background: linear-gradient(#101810, #0b100d);
+  border: 1px solid #2f6a45;
+  border-radius: 12px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.28);
+}
+
+body.tier-4 .expr-card {
+  background: rgba(255, 154, 213, 0.06);
+  border-color: #ff9ad5;
+  color: #ffd6ef;
+}
+
+body.tier-5 {
+  text-shadow: none;
+  background:
+    radial-gradient(circle at top, rgba(80, 255, 150, 0.08), transparent 42%),
+    var(--bg);
+}
+
+body.tier-5 .stage {
+  border: 1px solid #245033;
+  border-radius: 8px;
+  padding: 8px;
+  box-shadow: 0 0 24px rgba(80, 255, 140, 0.08);
+}
+
+body.tier-6 .terminal {
+  max-width: 1100px;
+  outline: 1px dashed #3d6e4e;
+  outline-offset: -8px;
+}
+
+body.tier-6 .fig .fill {
+  fill: rgba(141, 255, 176, 0.14);
+}
+
+body.tier-7 {
+  background:
+    radial-gradient(circle at 50% 0%, rgba(80, 180, 255, 0.16), transparent 46%),
+    #070b10;
+}
+
+body.tier-7 .terminal {
+  box-shadow: inset 0 0 80px rgba(80, 180, 255, 0.08);
+}
+
+body.tier-7 .fig .curve {
+  stroke: #9ad7ff;
+}
+
+body.tier-8 {
+  background-color: #070b10;
+  background-image:
+    linear-gradient(rgba(125, 255, 170, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(125, 255, 170, 0.05) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+body.tier-9 .term-bar {
+  background: linear-gradient(90deg, rgba(16, 32, 24, 0.9), rgba(42, 18, 48, 0.9));
+  color: #f3ffe8;
+  padding: 6px 8px;
+}
+
+body.tier-9 .fig .tangent {
+  stroke: #ff9d5c;
+  filter: drop-shadow(0 0 4px rgba(255, 157, 92, 0.7));
+}
+
+body.tier-10 {
+  --accent: #f2b4ff;
+  --fg: #e7fff1;
+  --line: #5a3d66;
+}
+
+body.tier-10 .term-bar {
+  letter-spacing: 0.18em;
+  color: #f2b4ff;
+}
+
+body.tier-10 .stage {
+  background:
+    radial-gradient(circle at 20% 20%, rgba(255, 80, 180, 0.12), transparent 46%),
+    rgba(8, 12, 16, 0.72);
+}
+
+body.tier-10 .matrix td {
+  background: rgba(122, 215, 255, 0.06);
+  box-shadow: inset 0 0 0 1px rgba(122, 215, 255, 0.4);
+}
+
+body.tier-10 .fig .curve {
+  stroke: #8ec8ff;
+}
+
+body.tier-10 .fig .ghost {
+  stroke: #ff8ec8;
+}
+
+@media (min-width: 900px) {
+  body.tier-6 .terminal:has(.stage:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(220px, 340px);
+    grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+    column-gap: 16px;
+  }
+
+  body.tier-6 .terminal:has(.stage:not([hidden])) .term-bar,
+  body.tier-6 .terminal:has(.stage:not([hidden])) .status {
+    grid-column: 1 / -1;
+  }
+
+  body.tier-6 .terminal:has(.stage:not([hidden])) .scroll {
+    grid-column: 1;
+    grid-row: 3;
+  }
+
+  body.tier-6 .terminal:has(.stage:not([hidden])) .stage {
+    grid-column: 2;
+    grid-row: 3 / span 3;
+    align-self: center;
+  }
+
+  body.tier-6 .terminal:has(.stage:not([hidden])) .composer,
+  body.tier-6 .terminal:has(.stage:not([hidden])) .choices {
+    grid-column: 1;
+  }
+}
+
+@media (max-width: 720px) {
+  body {
+    font-size: 15px;
+  }
+
+  .term-bar {
+    letter-spacing: 0.08em;
+  }
+
+  .choices button {
+    flex: 1 1 auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body,
+  body.tier-9 .fig .tangent {
+    text-shadow: none;
+    filter: none;
+  }
+}
