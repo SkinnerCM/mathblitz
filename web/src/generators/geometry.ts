@@ -1,0 +1,133 @@
+import type { Rng } from "../rng";
+import type { Problem } from "../types";
+import { HINT_DEC2, HINT_INT, buildProblem } from "./format";
+
+const TRIPLES: readonly (readonly [number, number, number])[] = [
+  [3, 4, 5],
+  [5, 12, 13],
+  [6, 8, 10],
+  [7, 24, 25],
+  [8, 15, 17],
+  [9, 12, 15],
+  [9, 40, 41],
+  [20, 21, 29],
+  [12, 16, 20],
+  [12, 35, 37],
+  [15, 20, 25],
+  [15, 36, 39],
+  [18, 24, 30],
+  [21, 28, 35],
+];
+
+function rectangle(rng: Rng): Problem {
+  const length = rng.int(2, 30);
+  const width = rng.int(2, 24);
+  const area = rng.int(0, 1) === 0;
+  return buildProblem({
+    tierId: "geometry",
+    prompt: area
+      ? `A rectangle is ${length} by ${width}. What is its area?`
+      : `A rectangle is ${length} by ${width}. What is its perimeter?`,
+    answer: area ? length * width : 2 * (length + width),
+    tolerance: 0,
+    formatHint: HINT_INT,
+    given: [length, width],
+    visual: {
+      kind: "shape",
+      shape: "rectangle",
+      labels: { length: String(length), width: String(width) },
+      caption: area ? "area" : "perimeter",
+    },
+  });
+}
+
+function triangleArea(rng: Rng): Problem {
+  let base = rng.int(2, 24);
+  let height = rng.int(2, 20);
+  if ((base * height) % 2 !== 0) height += 1;
+  return buildProblem({
+    tierId: "geometry",
+    prompt: `A triangle has base ${base} and height ${height}. What is its area?`,
+    answer: (base * height) / 2,
+    tolerance: 0,
+    formatHint: HINT_INT,
+    given: [base, height],
+    visual: {
+      kind: "shape",
+      shape: "triangle",
+      labels: { base: String(base), height: String(height) },
+      caption: "triangle area",
+    },
+  });
+}
+
+function pythagoras(rng: Rng): Problem {
+  const [a, b, c] = rng.pick(TRIPLES);
+  const mode = rng.int(0, 2);
+  const prompt =
+    mode === 0
+      ? `A right triangle has legs ${a} and ${b}. How long is the hypotenuse?`
+      : mode === 1
+        ? `A right triangle has a leg ${a} and hypotenuse ${c}. How long is the other leg?`
+        : `A right triangle has a leg ${b} and hypotenuse ${c}. How long is the other leg?`;
+  const answer = mode === 0 ? c : mode === 1 ? b : a;
+  return buildProblem({
+    tierId: "geometry",
+    prompt,
+    answer,
+    tolerance: 0,
+    formatHint: HINT_INT,
+    given: [a, b, c],
+    visual: {
+      kind: "shape",
+      shape: "right-triangle",
+      labels: { a: String(a), b: String(b), c: mode === 0 ? "?" : String(c) },
+      caption: "right triangle",
+    },
+  });
+}
+
+function thirdAngle(rng: Rng): Problem {
+  const first = rng.int(25, 80);
+  const second = rng.int(25, Math.min(80, 155 - first));
+  const third = 180 - first - second;
+  return buildProblem({
+    tierId: "geometry",
+    prompt: `A triangle has angles ${first}° and ${second}°. What is the third angle, in degrees?`,
+    answer: third,
+    tolerance: 0,
+    formatHint: HINT_INT,
+    given: [first, second],
+    visual: {
+      kind: "shape",
+      shape: "triangle",
+      labels: { base: `${first}°`, height: `${second}°` },
+      caption: "angle sum",
+    },
+  });
+}
+
+function circle(rng: Rng): Problem {
+  const radius = rng.int(1, 20);
+  const area = rng.int(0, 1) === 0;
+  return buildProblem({
+    tierId: "geometry",
+    prompt: area
+      ? `A circle has radius ${radius}. What is its area?`
+      : `A circle has radius ${radius}. What is its circumference?`,
+    answer: area ? Math.PI * radius * radius : 2 * Math.PI * radius,
+    tolerance: 0.005,
+    formatHint: HINT_DEC2,
+    given: [radius],
+    visual: {
+      kind: "shape",
+      shape: "circle",
+      labels: { radius: String(radius) },
+      caption: area ? "area" : "circumference",
+    },
+  });
+}
+
+export function makeGeometry(rng: Rng): Problem {
+  return rng.pick([rectangle, triangleArea, pythagoras, thirdAngle, circle])(rng);
+}
