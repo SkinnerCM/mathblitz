@@ -32,6 +32,7 @@ function rectangle(rng: Rng): Problem {
     tolerance: 0,
     formatHint: HINT_INT,
     given: [length, width],
+    tex: area ? "A = ?" : "P = ?",
     visual: {
       kind: "shape",
       shape: "rectangle",
@@ -52,6 +53,7 @@ function triangleArea(rng: Rng): Problem {
     tolerance: 0,
     formatHint: HINT_INT,
     given: [base, height],
+    tex: "A = ?",
     visual: {
       kind: "shape",
       shape: "triangle",
@@ -78,10 +80,18 @@ function pythagoras(rng: Rng): Problem {
     tolerance: 0,
     formatHint: HINT_INT,
     given: [a, b, c],
+    tex: mode === 0 ? "c = ?" : mode === 1 ? "b = ?" : "a = ?",
     visual: {
       kind: "shape",
       shape: "right-triangle",
-      labels: { a: String(a), b: String(b), c: mode === 0 ? "?" : String(c) },
+      labels: {
+        a: mode === 2 ? "?" : String(a),
+        b: mode === 1 ? "?" : String(b),
+        c: mode === 0 ? "?" : String(c),
+      },
+      // Store only the sides the prompt already names. The missing leg is rebuilt
+      // from those two lengths when the figure is drawn.
+      measures: mode === 0 ? { a, b } : mode === 1 ? { a, c } : { b, c },
       caption: "right triangle",
     },
   });
@@ -98,6 +108,7 @@ function thirdAngle(rng: Rng): Problem {
     tolerance: 0,
     formatHint: HINT_INT,
     given: [first, second],
+    tex: "?",
     visual: {
       kind: "shape",
       shape: "triangle",
@@ -119,6 +130,7 @@ function circle(rng: Rng): Problem {
     tolerance: 0.005,
     formatHint: HINT_DEC2,
     given: [radius],
+    tex: area ? "A = ?" : "C = ?",
     visual: {
       kind: "shape",
       shape: "circle",

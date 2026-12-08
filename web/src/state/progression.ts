@@ -30,8 +30,12 @@ export const TIERS: readonly Tier[] = [
   { id: "geometry", level: 6, title: "Geometry", minScore: 2400, summary: "Area, perimeter, circles, and right triangles." },
   { id: "trigonometry", level: 7, title: "Trigonometry", minScore: 3000, summary: "Special angles and right-triangle ratios." },
   { id: "precalculus", level: 8, title: "Pre-calculus", minScore: 3700, summary: "Sequences, composition, and average rate of change." },
-  { id: "calculus", level: 9, title: "Calculus", minScore: 4500, summary: "Derivatives, integrals, and limits." },
+  { id: "calculus", level: 9, title: "Calculus", minScore: 4500, summary: "Derivatives, integrals, limits, and series." },
   { id: "linear-algebra", level: 10, title: "Linear Algebra", minScore: 5400, summary: "Matrices, determinants, and vectors." },
+  { id: "multivariable", level: 11, title: "Multivariable Calculus", minScore: 6400, summary: "Partial derivatives, gradients, limits, and multiple integrals." },
+  { id: "vector-calculus", level: 12, title: "Vector Calculus", minScore: 7500, summary: "Normals, divergence, curl, and line integrals." },
+  { id: "differential-equations", level: 13, title: "Differential Equations", minScore: 8700, summary: "First-order ODEs, characteristic roots, and slope fields." },
+  { id: "probability", level: 14, title: "Probability", minScore: 10000, summary: "Counting, conditional probability, and expectation." },
 ];
 
 export function freshProgress(): Progress {

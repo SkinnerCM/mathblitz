@@ -1,0 +1,2184 @@
+import type { Pt, VisualSpec } from "../types";
+
+const INK = "#d5dde6";
+const PAPER = "#e8eef6";
+const SANS = 'KaTeX_Main, "Times New Roman", serif';
+const DIM = "rgba(213, 221, 230, 0.4)";
+const GOLD = "#ffd27a";
+const BLUE = "#8ec8ff";
+const PINK = "#ff9ad5";
+const RUN_BLUE = "#3db7ff";
+const RISE_PINK = "#ff4ec4";
+const LINE = "#ffffff";
+const SETTLE = 2.5;
+
+const ACCENT: Record<number, string> = {
+  2: GOLD,
+  3: "#d5dde6",
+  4: "#9ad7ff",
+  5: GOLD,
+  6: "#bfe9ff",
+  7: BLUE,
+  8: "#d7b4ff",
+  9: "#ff9d5c",
+  10: "#f2b4ff",
+};
+
+interface Loop {
+  stop: () => void;
+}
+
+interface Bounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+interface Mote {
+  x: number;
+  y: number;
+  r: number;
+  v: number;
+  hue: number;
+}
+
+let current: Loop | null = null;
+let ambientCanvas: HTMLCanvasElement | null = null;
+let ambientFrame = 0;
+let ambientLevel = 0;
+let ambientStopped = true;
+let motes: Mote[] = [];
+
+export function stopGraphics(): void {
+  current?.stop();
+  current = null;
+}
+
+function prefersStill(): boolean {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/** True once the one-shot intro has reached its final frame. */
+function settled(time: number): boolean {
+  return time >= SETTLE - 0.0001;
+}
+
+/** 0 to 1 over `seconds`, then held at 1. The settled frame is always complete. */
+function intro(time: number, seconds: number): number {
+  if (settled(time)) return 1;
+  if (time <= 0) return 0;
+  return Math.min(1, time / seconds);
+}
+
+function live(
+  host: HTMLElement,
+  className: string,
+  draw: (ctx: CanvasRenderingContext2D, width: number, height: number, time: number) => void,
+): void {
+  stopGraphics();
+  const canvas = document.createElement("canvas");
+  canvas.className = className;
+  host.append(canvas);
+  const reduce = prefersStill();
+  let frame = 0;
+  let stopped = false;
+  let painting = false;
+  const started = performance.now();
+  const paint = (time: number) => {
+    if (!canvas.isConnected || painting) return;
+    painting = true;
+    const rect = canvas.getBoundingClientRect();
+    const width = Math.max(1, rect.width);
+    const height = Math.max(1, rect.height);
+    const ratio = Math.min(window.devicePixelRatio || 1, 3);
+    const bitmapW = Math.floor(width * ratio);
+    const bitmapH = Math.floor(height * ratio);
+    if (canvas.width !== bitmapW || canvas.height !== bitmapH) {
+      canvas.width = bitmapW;
+      canvas.height = bitmapH;
+    }
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      painting = false;
+      return;
+    }
+    try {
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      draw(ctx, width, height, time);
+    } finally {
+      painting = false;
+    }
+  };
+  const tick = (now: number) => {
+    if (stopped || !canvas.isConnected) return;
+    if (document.hidden) {
+      frame = requestAnimationFrame(tick);
+      return;
+    }
+    const elapsed = (now - started) / 1000;
+    paint(Math.min(SETTLE, elapsed));
+    if (elapsed >= SETTLE) {
+      stopped = true;
+      canvas.dataset.settled = "1";
+      return;
+    }
+    frame = requestAnimationFrame(tick);
+  };
+  if (reduce) {
+    paint(SETTLE);
+    stopped = true;
+    canvas.dataset.settled = "1";
+  } else frame = requestAnimationFrame(tick);
+  const watch = new ResizeObserver(() => {
+    if (stopped) paint(SETTLE);
+  });
+  watch.observe(canvas);
+  const scroll = document.querySelector("#scroll");
+  if (scroll instanceof HTMLElement) watch.observe(scroll);
+  current = {
+    stop() {
+      stopped = true;
+      cancelAnimationFrame(frame);
+      watch.disconnect();
+    },
+  };
+}
+
+const NAMED_RAYS: Record<string, number> = {
+  "π/6": 30,
+  "π/4": 45,
+  "π/3": 60,
+  "π/2": 90,
+  "π": 180,
+  "3π/2": 270,
+  "2π": 360,
+};
+
+/** Aim a unit-circle ray from its label so a degree answer is not stored on the spec. */
+export function rayDegrees(label: string | undefined, degrees: number | undefined): number {
+  if (label !== undefined && Object.prototype.hasOwnProperty.call(NAMED_RAYS, label)) {
+    return NAMED_RAYS[label] ?? degrees ?? 0;
+  }
+  return degrees ?? 0;
+}
+
+export function curveY(points: readonly Pt[], x: number): number | undefined {
+  if (points.length === 0) return undefined;
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const left = points[i];
+    const right = points[i + 1];
+    const span = right.x - left.x;
+    if (span === 0) continue;
+    const t = (x - left.x) / span;
+    if (t >= -1e-6 && t <= 1 + 1e-6) {
+      const clamped = Math.min(1, Math.max(0, t));
+      return left.y + (right.y - left.y) * clamped;
+    }
+  }
+  let nearest = points[0];
+  let best = Math.abs(points[0].x - x);
+  for (const point of points) {
+    const gap = Math.abs(point.x - x);
+    if (gap < best) {
+      best = gap;
+      nearest = point;
+    }
+  }
+  return nearest.y;
+}
+
+function axisCrossings(points: readonly Pt[]): Pt[] {
+  const found: Pt[] = [];
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const left = points[i];
+    const right = points[i + 1];
+    if (!Number.isFinite(left.y) || !Number.isFinite(right.y) || left.y * right.y > 0) continue;
+    const denom = Math.abs(left.y) + Math.abs(right.y);
+    const t = denom === 0 ? 0 : Math.abs(left.y) / denom;
+    found.push({ x: left.x + (right.x - left.x) * t, y: 0 });
+  }
+  return found;
+}
+
+function bounds(points: readonly Pt[]): Bounds {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const point of points) {
+    if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) continue;
+    minX = Math.min(minX, point.x);
+    maxX = Math.max(maxX, point.x);
+    minY = Math.min(minY, point.y);
+    maxY = Math.max(maxY, point.y);
+  }
+  if (!Number.isFinite(minX)) return { minX: -1, maxX: 1, minY: -1, maxY: 1 };
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  const padX = (spanX || Math.max(spanY, 1)) * 0.1;
+  const padY = (spanY || Math.max(spanX, 1)) * 0.1;
+  return { minX: minX - padX, maxX: maxX + padX, minY: minY - padY, maxY: maxY + padY };
+}
+
+/** The open band between the question and the answer line. Data padding is separate (~10%). */
+function plotFrame(width: number, height: number): { left: number; right: number; top: number; bottom: number } {
+  let top = Math.max(18, height * 0.05);
+  let bottom = Math.max(18, height * 0.05);
+  const canvas = document.querySelector("canvas.live-canvas");
+  if (canvas instanceof HTMLElement) {
+    const rect = canvas.getBoundingClientRect();
+    const question = document.querySelector("#scroll .log");
+    if (question instanceof HTMLElement) {
+      const box = question.getBoundingClientRect();
+      if (box.height > 4 && box.bottom > rect.top) top = Math.max(top, box.bottom - rect.top + 12);
+    }
+    const composer = document.querySelector("#composer");
+    if (composer instanceof HTMLElement) {
+      const box = composer.getBoundingClientRect();
+      if (box.height > 4 && box.top < rect.bottom) bottom = Math.max(bottom, rect.bottom - box.top + 12);
+    }
+  }
+  if (top + bottom > height * 0.78) {
+    top = height * 0.2;
+    bottom = height * 0.12;
+  }
+  const side = Math.max(24, Math.min(64, width * 0.06));
+  return { left: side, right: side, top, bottom };
+}
+
+function mapper(box: Bounds, width: number, height: number): (point: Pt) => Pt {
+  const frame = plotFrame(width, height);
+  const innerW = Math.max(1, width - frame.left - frame.right);
+  const innerH = Math.max(1, height - frame.top - frame.bottom);
+  return (point) => ({
+    x: frame.left + ((point.x - box.minX) / (box.maxX - box.minX)) * innerW,
+    y: frame.top + ((box.maxY - point.y) / (box.maxY - box.minY)) * innerH,
+  });
+}
+
+/** One data unit is the same number of pixels on both axes, and the figure stays on screen. */
+function equalMapper(box: Bounds, width: number, height: number): (point: Pt) => Pt {
+  const frame = plotFrame(width, height);
+  const innerW = Math.max(1, width - frame.left - frame.right);
+  const innerH = Math.max(1, height - frame.top - frame.bottom);
+  const dataW = Math.max(1e-6, box.maxX - box.minX);
+  const dataH = Math.max(1e-6, box.maxY - box.minY);
+  const scale = Math.min(innerW / dataW, innerH / dataH);
+  const originX = frame.left + (innerW - dataW * scale) / 2;
+  const originY = frame.top + (innerH - dataH * scale) / 2;
+  return (point) => ({
+    x: originX + (point.x - box.minX) * scale,
+    y: originY + (box.maxY - point.y) * scale,
+  });
+}
+
+function axes(ctx: CanvasRenderingContext2D, map: (point: Pt) => Pt, box: Bounds, width: number, height: number): void {
+  const frame = plotFrame(width, height);
+  const yTop = frame.top;
+  const yBottom = height - frame.bottom;
+  ctx.save();
+  ctx.strokeStyle = DIM;
+  ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  if (box.minX <= 0 && box.maxX >= 0) {
+    const x = map({ x: 0, y: 0 }).x;
+    ctx.moveTo(x, yTop);
+    ctx.lineTo(x, yBottom);
+  }
+  if (box.minY <= 0 && box.maxY >= 0) {
+    const y = map({ x: 0, y: 0 }).y;
+    if (y >= yTop && y <= yBottom) {
+      ctx.moveTo(frame.left, y);
+      ctx.lineTo(width - frame.right, y);
+    }
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+function strokePartial(ctx: CanvasRenderingContext2D, pts: readonly Pt[], portion: number): void {
+  if (pts.length < 2 || portion <= 0) return;
+  const scaled = Math.min(1, portion) * (pts.length - 1);
+  const last = Math.min(pts.length - 1, Math.floor(scaled));
+  const frac = scaled - Math.floor(scaled);
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i <= last; i += 1) ctx.lineTo(pts[i].x, pts[i].y);
+  if (last < pts.length - 1) {
+    const from = pts[last];
+    const to = pts[last + 1];
+    ctx.lineTo(from.x + (to.x - from.x) * frac, from.y + (to.y - from.y) * frac);
+  }
+  ctx.stroke();
+}
+
+function along(pts: readonly Pt[], unit: number): Pt {
+  if (pts.length === 0) return { x: 0, y: 0 };
+  if (pts.length === 1) return pts[0];
+  const wrapped = unit >= 1 ? 1 : ((unit % 1) + 1) % 1;
+  const scaled = wrapped * (pts.length - 1);
+  const index = Math.min(pts.length - 2, Math.floor(scaled));
+  const frac = wrapped >= 1 ? 1 : scaled - index;
+  const from = pts[index];
+  const to = pts[index + 1];
+  return { x: from.x + (to.x - from.x) * frac, y: from.y + (to.y - from.y) * frac };
+}
+
+function closestUnit(pts: readonly Pt[], target: Pt): number {
+  if (pts.length < 2) return 0;
+  let best = 0;
+  let bestDist = Infinity;
+  const steps = (pts.length - 1) * 4;
+  for (let i = 0; i <= steps; i += 1) {
+    const unit = i / steps;
+    const point = along(pts, unit);
+    const dist = (point.x - target.x) ** 2 + (point.y - target.y) ** 2;
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = unit;
+    }
+  }
+  return best;
+}
+
+function dot(ctx: CanvasRenderingContext2D, point: Pt, color: string, radius: number): void {
+  ctx.save();
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 14;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(point.x, point.y, Math.max(1.6, radius), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function positive(raw: string | undefined, fallback: number): number {
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+function readingSize(width: number): number {
+  return Math.max(16, Math.min(22, Math.round(width * 0.02)));
+}
+
+function canvasCss(ctx: CanvasRenderingContext2D): { width: number; height: number } {
+  const rect = ctx.canvas.getBoundingClientRect();
+  return { width: Math.max(1, rect.width), height: Math.max(1, rect.height) };
+}
+
+function tag(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, size = 16, color = PAPER): void {
+  if (!text) return;
+  const px = Math.max(16, Math.round(size));
+  ctx.save();
+  ctx.shadowBlur = 0;
+  ctx.font = `600 ${px}px ${SANS}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const width = ctx.measureText(text).width;
+  const padX = 6;
+  const padY = 4;
+  ctx.fillStyle = "rgba(0, 0, 0, 0.84)";
+  ctx.beginPath();
+  ctx.roundRect(x - width / 2 - padX, y - px / 2 - padY, width + padX * 2, px + padY * 2, 6);
+  ctx.fill();
+  ctx.lineJoin = "round";
+  ctx.miterLimit = 2;
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = "rgba(0, 0, 0, 0.92)";
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
+  ctx.restore();
+}
+
+/** Place a label off the stroke, on the side facing away from `avoid`, clear of the glyph. */
+function placeLabel(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  at: Pt,
+  direction: Pt,
+  avoid: Pt,
+  size: number,
+): Pt {
+  const px = Math.max(16, Math.round(size));
+  ctx.save();
+  ctx.font = `600 ${px}px ${SANS}`;
+  const textWidth = ctx.measureText(text).width;
+  ctx.restore();
+  const len = Math.hypot(direction.x, direction.y) || 1;
+  let nx = -direction.y / len;
+  let ny = direction.x / len;
+  if (nx * (avoid.x - at.x) + ny * (avoid.y - at.y) > 0) {
+    nx = -nx;
+    ny = -ny;
+  }
+  const reach = Math.abs(nx) * (textWidth / 2 + 8) + Math.abs(ny) * (px / 2 + 6) + 14;
+  const view = canvasCss(ctx);
+  const fit = (spot: Pt): Pt => ({
+    x: Math.min(view.width - textWidth / 2 - 4, Math.max(textWidth / 2 + 4, spot.x)),
+    y: Math.min(view.height - px / 2 - 4, Math.max(px / 2 + 4, spot.y)),
+  });
+  const outward = fit({ x: at.x + nx * reach, y: at.y + ny * reach });
+  const cleared = (outward.x - at.x) * nx + (outward.y - at.y) * ny;
+  if (cleared >= 8) return outward;
+  return fit({ x: at.x - nx * reach, y: at.y - ny * reach });
+}
+
+function caption(_ctx: CanvasRenderingContext2D, _text: string | undefined): void {
+  // The question is the caption. A mono corner label sat on top of the scene.
+}
+
+function drawLimit(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  time: number,
+  spec: Extract<VisualSpec, { kind: "plot" }>,
+): void {
+  const holeX = spec.pins?.[0]?.x ?? 0;
+  const samples = spec.points.filter((point) => Math.abs(point.x - holeX) > 0.2);
+  const left = samples.filter((point) => point.x < holeX);
+  const right = samples.filter((point) => point.x > holeX);
+  const anchor = left[left.length - 1] ?? right[0] ?? { x: holeX, y: holeX };
+  const intercept = anchor.y - anchor.x;
+  const hole = { x: holeX, y: holeX + intercept };
+  const box = bounds([...samples, hole, { x: holeX, y: 0 }]);
+  const map = equalMapper(box, width, height);
+  axes(ctx, map, box, width, height);
+  const reveal = intro(time, 0.65);
+  ctx.save();
+  ctx.strokeStyle = BLUE;
+  ctx.lineWidth = 3.4;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.shadowColor = BLUE;
+  ctx.shadowBlur = 16;
+  strokePartial(ctx, left.map(map), reveal);
+  strokePartial(ctx, right.map(map), reveal);
+  ctx.restore();
+  const approach = beat(time, 0.55, 1.05);
+  const gap = 0.42;
+  const travel = (fromX: number, toX: number) => {
+    const x = fromX + (toX - fromX) * approach;
+    dot(ctx, map({ x, y: x + intercept }), GOLD, 7);
+  };
+  if (left[0]) travel(left[0].x, holeX - gap);
+  const farRight = right[right.length - 1];
+  if (farRight) travel(farRight.x, holeX + gap);
+  const at = map(hole);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(at.x, at.y, 8, 0, Math.PI * 2);
+  ctx.fillStyle = "#000";
+  ctx.fill();
+  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = PAPER;
+  ctx.stroke();
+  ctx.restore();
+  const size = readingSize(width);
+  const before = map({ x: holeX - 1, y: holeX - 1 + intercept });
+  const holeLabel = placeLabel(ctx, "?", at, { x: at.x - before.x, y: at.y - before.y }, { x: at.x, y: at.y + 28 }, size);
+  tag(ctx, "?", holeLabel.x, holeLabel.y, size);
+  if (approach >= 1) {
+    const axis = map({ x: holeX, y: 0 });
+    ctx.save();
+    ctx.setLineDash([5, 6]);
+    ctx.strokeStyle = "rgba(232, 238, 246, 0.55)";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(at.x, at.y);
+    ctx.lineTo(axis.x, axis.y);
+    ctx.stroke();
+    ctx.restore();
+    const axisText = `x = ${holeX}`;
+    const axisLabel = placeLabel(ctx, axisText, axis, { x: 1, y: 0 }, at, size);
+    tag(ctx, axisText, axisLabel.x, axisLabel.y, size);
+  }
+}
+
+const AREA_POSITIVE = "rgba(142, 200, 255, 0.34)";
+const AREA_NEGATIVE = "rgba(255, 154, 213, 0.34)";
+
+function clipInterval(points: readonly Pt[], from: number, to: number): Pt[] {
+  const lo = Math.min(from, to);
+  const hi = Math.max(from, to);
+  const ordered = points
+    .filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y))
+    .slice()
+    .sort((left, right) => left.x - right.x);
+  const out: Pt[] = [];
+  const at = (left: Pt, right: Pt, x: number): Pt => {
+    const span = right.x - left.x;
+    const t = span === 0 ? 0 : (x - left.x) / span;
+    return { x, y: left.y + (right.y - left.y) * t };
+  };
+  const push = (point: Pt) => {
+    const last = out[out.length - 1];
+    if (!last || Math.abs(last.x - point.x) > 1e-6 || Math.abs(last.y - point.y) > 1e-6) out.push(point);
+  };
+  for (let index = 0; index < ordered.length - 1; index += 1) {
+    const left = ordered[index];
+    const right = ordered[index + 1];
+    if (!left || !right || right.x < lo || left.x > hi) continue;
+    push(left.x < lo ? at(left, right, lo) : left);
+    push(right.x > hi ? at(left, right, hi) : right);
+  }
+  return out;
+}
+
+/** Signed area down to y = 0, swept from the left bound toward the right. */
+function shadeArea(
+  ctx: CanvasRenderingContext2D,
+  points: readonly Pt[],
+  area: { from: number; to: number },
+  map: (point: Pt) => Pt,
+  reveal: number,
+): void {
+  const start = Math.min(area.from, area.to);
+  const end = Math.max(area.from, area.to);
+  const samples = clipInterval(points, start, start + (end - start) * reveal);
+  if (samples.length < 2) return;
+  ctx.save();
+  for (let index = 0; index < samples.length - 1; index += 1) {
+    const left = samples[index];
+    const right = samples[index + 1];
+    if (!left || !right) continue;
+    const pieces: [Pt, Pt][] = [];
+    if (left.y * right.y < 0) {
+      const delta = left.y - right.y;
+      const t = delta === 0 ? 0 : left.y / delta;
+      const cross = { x: left.x + (right.x - left.x) * t, y: 0 };
+      pieces.push([left, cross], [cross, right]);
+    } else {
+      pieces.push([left, right]);
+    }
+    for (const [from, to] of pieces) {
+      const mid = (from.y + to.y) / 2;
+      if (mid === 0) continue;
+      const roofA = map(from);
+      const roofB = map(to);
+      const floorA = map({ x: from.x, y: 0 });
+      const floorB = map({ x: to.x, y: 0 });
+      ctx.beginPath();
+      ctx.moveTo(floorA.x, floorA.y);
+      ctx.lineTo(roofA.x, roofA.y);
+      ctx.lineTo(roofB.x, roofB.y);
+      ctx.lineTo(floorB.x, floorB.y);
+      ctx.closePath();
+      ctx.fillStyle = mid > 0 ? AREA_POSITIVE : AREA_NEGATIVE;
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function drawAreaBounds(
+  ctx: CanvasRenderingContext2D,
+  area: { from: number; to: number },
+  map: (point: Pt) => Pt,
+  box: Bounds,
+): void {
+  ctx.save();
+  ctx.strokeStyle = "rgba(232, 238, 246, 0.8)";
+  ctx.lineWidth = 1.25;
+  for (const x of [area.from, area.to]) {
+    const top = map({ x, y: box.maxY });
+    const bottom = map({ x, y: box.minY });
+    ctx.beginPath();
+    ctx.moveTo(top.x, top.y);
+    ctx.lineTo(bottom.x, bottom.y);
+    ctx.stroke();
+    const baseline = map({ x, y: 0 });
+    tag(ctx, String(x), baseline.x, baseline.y + 28, 18);
+  }
+  ctx.restore();
+}
+
+function drawPlot(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  time: number,
+  spec: Extract<VisualSpec, { kind: "plot" }>,
+  tier: string,
+): void {
+  if (spec.caption === "limit") {
+    drawLimit(ctx, width, height, time, spec);
+    return;
+  }
+  const algebra2 = tier === "algebra-2";
+  const exponential = /^y = \d+\^x$/.test(spec.caption ?? "");
+  const parabola = algebra2 && !exponential && spec.points.length > 2;
+  const pins = (spec.pins ?? []).flatMap((pin) => {
+    const y = curveY(spec.points, pin.x);
+    return y === undefined ? [] : [{ x: pin.x, y, label: pin.label ?? "?" }];
+  });
+  const crossings = parabola ? axisCrossings(spec.points).map((point) => ({ ...point, label: "?" })) : [];
+  const marks = [...(spec.marks ?? []), ...pins, ...crossings];
+  const area = spec.area;
+  const framed = area
+    ? [...spec.points, ...marks, { x: area.from, y: 0 }, { x: area.to, y: 0 }]
+    : [...spec.points, ...marks];
+  const box = bounds(framed);
+  const map = equalMapper(box, width, height);
+  axes(ctx, map, box, width, height);
+  const reveal = intro(time, 1.15);
+  if (area && reveal > 0.02) shadeArea(ctx, spec.points, area, map, reveal);
+  const pts = spec.points.map(map);
+  ctx.save();
+  ctx.lineWidth = 3.4;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.strokeStyle = algebra2 ? GOLD : tier === "calculus" ? BLUE : LINE;
+  ctx.shadowColor = ctx.strokeStyle;
+  ctx.shadowBlur = 16;
+  if (algebra2) {
+    ctx.save();
+    ctx.globalAlpha = 0.32;
+    ctx.shadowBlur = 0;
+    strokePartial(ctx, pts, 1);
+    ctx.restore();
+  }
+  strokePartial(ctx, pts, reveal);
+  ctx.restore();
+  if (tier === "precalculus" && (spec.caption ?? "").startsWith("f(x)") && (spec.marks?.length ?? 0) >= 2) {
+    const leftMark = spec.marks?.[0];
+    const rightMark = spec.marks?.[1];
+    if (leftMark && rightMark) {
+      const from = map(leftMark);
+      const to = map(rightMark);
+      const alongSecant = intro(time, 0.85);
+      ctx.save();
+      ctx.strokeStyle = RISE_PINK;
+      ctx.lineWidth = 4;
+      ctx.shadowColor = RISE_PINK;
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.moveTo(from.x - (to.x - from.x) * 0.12 * alongSecant, from.y - (to.y - from.y) * 0.12 * alongSecant);
+      ctx.lineTo(from.x + (to.x - from.x) * 1.12 * alongSecant, from.y + (to.y - from.y) * 1.12 * alongSecant);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+  if (pts.length > 1 && !settled(time)) {
+    const traveler = along(pts, reveal * 0.999);
+    const pulse = 7 + Math.sin(time * 3.1) * (tier === "algebra-2" ? 1.2 : 0.4);
+    dot(ctx, traveler, GOLD, pulse);
+  }
+  if (parabola) {
+    const mid = spec.points[Math.floor(spec.points.length / 2)];
+    const openUp = mid.y <= (spec.points[0].y + spec.points[spec.points.length - 1].y) / 2;
+    let vertex = spec.points[0];
+    for (const point of spec.points) {
+      if (openUp ? point.y < vertex.y : point.y > vertex.y) vertex = point;
+    }
+    const mapped = map(vertex);
+    const axisTop = map({ x: vertex.x, y: box.maxY });
+    const axisBottom = map({ x: vertex.x, y: box.minY });
+    ctx.save();
+    ctx.strokeStyle = "rgba(255, 210, 122, 0.6)";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([7, 8]);
+    ctx.beginPath();
+    ctx.moveTo(axisTop.x, axisTop.y);
+    ctx.lineTo(axisBottom.x, axisBottom.y);
+    ctx.stroke();
+    ctx.restore();
+    dot(ctx, mapped, "#fff6dc", 7);
+    const labelX = Math.min(width - 70, mapped.x + 70);
+    const labelY = mapped.y - 42;
+    tag(ctx, "vertex", labelX, labelY < 88 ? mapped.y + 42 : labelY, 22);
+  } else if (algebra2) {
+    ctx.save();
+    ctx.strokeStyle = "rgba(255, 154, 213, 0.75)";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 7]);
+    for (const mark of marks) {
+      const point = map(mark);
+      const onX = map({ x: mark.x, y: 0 });
+      const onY = map({ x: 0, y: mark.y });
+      ctx.beginPath();
+      ctx.moveTo(point.x, point.y);
+      ctx.lineTo(onX.x, onX.y);
+      ctx.moveTo(point.x, point.y);
+      ctx.lineTo(onY.x, onY.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+    const curveLabel = /^y = (\d+)\^x$/.exec(spec.caption ?? "");
+    if (curveLabel && pts[0]) {
+      const x = Math.min(width - 120, pts[0].x + 16);
+      const y = Math.max(84, pts[0].y - 36);
+      ctx.save();
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.font = `600 22px ${SANS}`;
+      ctx.fillStyle = PAPER;
+      const lead = `y = ${curveLabel[1]}`;
+      ctx.fillText(lead, x, y);
+      const widthOf = ctx.measureText(lead).width;
+      ctx.font = `600 15px ${SANS}`;
+      ctx.fillStyle = GOLD;
+      ctx.fillText("x", x + widthOf + 2, y - 8);
+      ctx.restore();
+    }
+  }
+  for (const mark of marks) {
+    const point = map(mark);
+    const pulse = 7 + (settled(time) ? 0 : Math.sin(time * 3.4) * 0.7);
+    dot(ctx, point, PINK, pulse);
+    if (mark.label) {
+      let dir = { x: 1, y: 0 };
+      if (pts.length > 1) {
+        let nearest = 0;
+        let best = Infinity;
+        pts.forEach((sample, index) => {
+          const dist = (sample.x - point.x) ** 2 + (sample.y - point.y) ** 2;
+          if (dist < best) {
+            best = dist;
+            nearest = index;
+          }
+        });
+        const before = pts[Math.max(0, nearest - 1)] ?? point;
+        const after = pts[Math.min(pts.length - 1, nearest + 1)] ?? point;
+        dir = { x: after.x - before.x, y: after.y - before.y };
+      }
+      const size = readingSize(width);
+      const spot = placeLabel(ctx, mark.label, point, dir, { x: point.x, y: point.y + 48 }, size);
+      tag(ctx, mark.label, spot.x, spot.y, size);
+    }
+  }
+  if (area) drawAreaBounds(ctx, area, map, box);
+  caption(ctx, spec.caption);
+}
+
+function beat(time: number, start: number, duration: number): number {
+  if (settled(time)) return 1;
+  return Math.max(0, Math.min(1, (time - start) / duration));
+}
+
+/** One rise/run triangle in the middle of a two-point line, then hold. */
+function drawSlopeReminder(
+  ctx: CanvasRenderingContext2D,
+  time: number,
+  spec: Extract<VisualSpec, { kind: "plane" }>,
+  map: (point: Pt) => Pt,
+): void {
+  const segment = spec.segment;
+  if (!segment) return;
+  const [left, right] = segment;
+  if (!left || !right) return;
+  const from = map(left);
+  const to = map(right);
+  const spanX = to.x - from.x;
+  const spanY = to.y - from.y;
+  const lineT = intro(time, 0.6);
+  const start = { x: from.x - spanX * 0.06, y: from.y - spanY * 0.06 };
+  const end = { x: to.x + spanX * 0.06, y: to.y + spanY * 0.06 };
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = LINE;
+  ctx.lineWidth = 3.4;
+  ctx.shadowColor = LINE;
+  ctx.shadowBlur = 16;
+  ctx.beginPath();
+  ctx.moveTo(start.x, start.y);
+  ctx.lineTo(start.x + (end.x - start.x) * lineT, start.y + (end.y - start.y) * lineT);
+  ctx.stroke();
+  const runX = right.x - left.x;
+  const slope = Math.abs(runX) < 1e-6 ? 0 : (right.y - left.y) / runX;
+  const xA = left.x + runX * 0.2;
+  const xB = left.x + runX * 0.8;
+  const yA = left.y + slope * (xA - left.x);
+  const yB = left.y + slope * (xB - left.x);
+  const runStart = map({ x: xA, y: yA });
+  const runEnd = map({ x: xB, y: yA });
+  const riseEnd = map({ x: xB, y: yB });
+  const interior = {
+    x: (runStart.x + runEnd.x + riseEnd.x) / 3,
+    y: (runStart.y + runEnd.y + riseEnd.y) / 3,
+  };
+  const runT = beat(time, 0.6, 0.4);
+  const riseT = beat(time, 1.05, 0.4);
+  if (runT > 0) {
+    ctx.strokeStyle = RUN_BLUE;
+    ctx.lineWidth = 4;
+    ctx.shadowColor = RUN_BLUE;
+    ctx.shadowBlur = 14;
+    ctx.beginPath();
+    ctx.moveTo(runStart.x, runStart.y);
+    ctx.lineTo(runStart.x + (runEnd.x - runStart.x) * runT, runStart.y + (runEnd.y - runStart.y) * runT);
+    ctx.stroke();
+  }
+  const flat = Math.abs(slope) < 1e-6;
+  if (!flat && riseT > 0) {
+    ctx.strokeStyle = RISE_PINK;
+    ctx.lineWidth = 4;
+    ctx.shadowColor = RISE_PINK;
+    ctx.shadowBlur = 14;
+    ctx.beginPath();
+    ctx.moveTo(runEnd.x, runEnd.y);
+    ctx.lineTo(runEnd.x + (riseEnd.x - runEnd.x) * riseT, runEnd.y + (riseEnd.y - runEnd.y) * riseT);
+    ctx.stroke();
+  }
+  ctx.shadowBlur = 0;
+  for (const point of spec.points) {
+    const mapped = map(point);
+    dot(ctx, mapped, GOLD, 7);
+  }
+  const size = readingSize(canvasCss(ctx).width);
+  const lineDir = { x: spanX, y: spanY };
+  for (const point of spec.points) {
+    if (!point.label) continue;
+    const mapped = map(point);
+    const spot = placeLabel(ctx, point.label, mapped, lineDir, interior, size);
+    tag(ctx, point.label, spot.x, spot.y, size);
+  }
+  if (runT >= 1) {
+    const mid = { x: (runStart.x + runEnd.x) / 2, y: (runStart.y + runEnd.y) / 2 };
+    const avoid = flat ? { x: mid.x, y: mid.y + 48 } : interior;
+    const spot = placeLabel(ctx, "run", mid, { x: runEnd.x - runStart.x, y: runEnd.y - runStart.y }, avoid, size);
+    tag(ctx, "run", spot.x, spot.y, size, RUN_BLUE);
+  }
+  if (!flat && riseT >= 1) {
+    const mid = { x: (runEnd.x + riseEnd.x) / 2, y: (runEnd.y + riseEnd.y) / 2 };
+    const spot = placeLabel(ctx, "rise", mid, { x: riseEnd.x - runEnd.x, y: riseEnd.y - runEnd.y }, interior, size);
+    tag(ctx, "rise", spot.x, spot.y, size, RISE_PINK);
+  }
+  ctx.restore();
+}
+
+function drawPlane(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  time: number,
+  spec: Extract<VisualSpec, { kind: "plane" }>,
+  tier: string,
+): void {
+  const extra = spec.segment ? [spec.segment[0], spec.segment[1]] : [];
+  const box = bounds([...spec.points, ...extra]);
+  const map = equalMapper(box, width, height);
+  axes(ctx, map, box, width, height);
+  if (spec.caption === "two points" && spec.segment) {
+    drawSlopeReminder(ctx, time, spec, map);
+    return;
+  }
+  if (spec.segment) {
+    const from = map(spec.segment[0]);
+    const to = map(spec.segment[1]);
+    const reveal = intro(time, 0.9);
+    ctx.save();
+    ctx.strokeStyle = tier === "precalculus" ? BLUE : LINE;
+    ctx.lineWidth = 3.4;
+    ctx.shadowColor = ctx.strokeStyle;
+    ctx.shadowBlur = 16;
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(from.x + (to.x - from.x) * reveal, from.y + (to.y - from.y) * reveal);
+    ctx.stroke();
+    ctx.restore();
+    if (reveal >= 1 && !settled(time)) {
+      const unit = 0.5 + 0.5 * Math.sin(time * 1.15);
+      dot(ctx, { x: from.x + (to.x - from.x) * unit, y: from.y + (to.y - from.y) * unit }, GOLD, 5);
+    }
+  }
+  spec.points.forEach((point, index) => {
+    const appear = settled(time) ? 1 : Math.min(1, Math.max(0, (time - index * 0.22) / 0.35));
+    if (appear <= 0) return;
+    const mapped = map(point);
+    const radius = (tier === "precalculus" && !settled(time) ? 7 + Math.sin(time * 2.5 + index) * 1.2 : 7) * appear;
+    dot(ctx, mapped, index % 2 === 0 ? GOLD : PINK, radius);
+    if (point.label) {
+      const size = readingSize(width);
+      const spot = placeLabel(ctx, point.label, mapped, { x: 1, y: 0 }, { x: mapped.x, y: mapped.y + 40 }, size);
+      tag(ctx, point.label, spot.x, spot.y, size);
+    }
+  });
+  caption(ctx, spec.caption);
+}
+
+function drawTangent(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  time: number,
+  spec: Extract<VisualSpec, { kind: "tangent" }>,
+): void {
+  const at = { x: spec.at.x, y: spec.at.y ?? curveY(spec.curve, spec.at.x) ?? 0 };
+  const box = bounds([...spec.curve, ...spec.tangent, at]);
+  const map = equalMapper(box, width, height);
+  axes(ctx, map, box, width, height);
+  const curve = spec.curve.map(map);
+  ctx.save();
+  ctx.strokeStyle = LINE;
+  ctx.lineWidth = 3.4;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.shadowColor = LINE;
+  ctx.shadowBlur = 16;
+  strokePartial(ctx, curve, intro(time, 0.8));
+  ctx.restore();
+  const parked = closestUnit(curve, map(at));
+  const unit = settled(time) ? parked : parked * Math.min(1, time / 2.2);
+  const point = along(curve, unit);
+  const index = Math.max(1, Math.min(curve.length - 2, Math.floor(unit * (curve.length - 1))));
+  const prev = curve[index - 1];
+  const next = curve[Math.min(curve.length - 1, index + 1)];
+  const dx = next.x - prev.x;
+  const dy = next.y - prev.y;
+  const length = Math.hypot(dx, dy) || 1;
+  const span = Math.min(width, height) * 0.2;
+  if (curve.length > 2) {
+    ctx.save();
+    ctx.strokeStyle = GOLD;
+    ctx.lineWidth = 3.5;
+    ctx.shadowColor = GOLD;
+    ctx.shadowBlur = 16;
+    ctx.beginPath();
+    ctx.moveTo(point.x - (dx / length) * span, point.y - (dy / length) * span);
+    ctx.lineTo(point.x + (dx / length) * span, point.y + (dy / length) * span);
+    ctx.stroke();
+    ctx.restore();
+  }
+  dot(ctx, point, GOLD, 7);
+  dot(ctx, map(at), PINK, 7);
+  caption(ctx, spec.caption);
+}
+
+function squareOn(
+  ctx: CanvasRenderingContext2D,
+  from: Pt,
+  to: Pt,
+  inside: Pt,
+): void {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  let px = -dy;
+  let py = dx;
+  const midX = (from.x + to.x) / 2;
+  const midY = (from.y + to.y) / 2;
+  if (px * (midX - inside.x) + py * (midY - inside.y) < 0) {
+    px = -px;
+    py = -py;
+  }
+  const farB = { x: to.x + px, y: to.y + py };
+  const farA = { x: from.x + px, y: from.y + py };
+  ctx.beginPath();
+  ctx.moveTo(from.x, from.y);
+  ctx.lineTo(to.x, to.y);
+  ctx.lineTo(farB.x, farB.y);
+  ctx.lineTo(farA.x, farA.y);
+  ctx.closePath();
+  ctx.fillStyle = "rgba(255, 210, 122, 0.13)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255, 210, 122, 0.9)";
+  ctx.stroke();
+}
+
+function drawShape(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  time: number,
+  spec: Extract<VisualSpec, { kind: "shape" }>,
+): void {
+  const progress = intro(time, 1.45);
+  const bandTop = height * 0.24;
+  const bandH = height * 0.48;
+  const cx = width / 2;
+  const cy = bandTop + bandH / 2;
+  ctx.save();
+  ctx.lineWidth = 2.3;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.strokeStyle = INK;
+  const grad = ctx.createLinearGradient(cx - 140, cy - 90, cx + 150, cy + 110);
+  grad.addColorStop(0, "rgba(142, 200, 255, 0.28)");
+  grad.addColorStop(1, "rgba(255, 154, 213, 0.2)");
+  if (spec.shape === "circle") {
+    const radius = Math.min(width * 0.22, bandH * 0.38);
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+    ctx.stroke();
+    if (progress >= 1) {
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + radius, cy);
+      ctx.strokeStyle = GOLD;
+      ctx.stroke();
+      if (spec.labels.radius) tag(ctx, `r = ${spec.labels.radius}`, cx + radius * 0.5, cy - 10);
+    }
+    ctx.restore();
+    return;
+  }
+  let poly: Pt[];
+  if (spec.shape === "rectangle") {
+    const across = positive(spec.labels.length, 2);
+    const down = positive(spec.labels.width, 1);
+    const scale = Math.min((width * 0.5) / across, (bandH * 0.86) / down);
+    const rw = across * scale;
+    const rh = down * scale;
+    poly = [
+      { x: cx - rw / 2, y: cy - rh / 2 },
+      { x: cx + rw / 2, y: cy - rh / 2 },
+      { x: cx + rw / 2, y: cy + rh / 2 },
+      { x: cx - rw / 2, y: cy + rh / 2 },
+    ];
+  } else if (spec.shape === "right-triangle") {
+    const knownA = spec.measures?.a;
+    const knownB = spec.measures?.b;
+    const knownC = spec.measures?.c;
+    const otherLeg = (hyp: number, leg: number): number => {
+      const gap = hyp * hyp - leg * leg;
+      return gap > 0 ? Math.sqrt(gap) : leg;
+    };
+    const rise =
+      knownA ??
+      (knownC !== undefined && knownB !== undefined ? otherLeg(knownC, knownB) : positive(spec.labels.a, 3));
+    const run =
+      knownB ??
+      (knownC !== undefined && knownA !== undefined ? otherLeg(knownC, knownA) : positive(spec.labels.b, 4));
+    const ratioFrame = /\(A\)$/.test(spec.caption ?? "");
+    // Squares sit outside the legs. A ratio triangle keeps a smaller margin for its side labels.
+    const minX = ratioFrame ? -rise * 0.28 : -rise;
+    const maxX = ratioFrame ? run * 1.22 : run;
+    const minY = ratioFrame ? -run * 0.22 : -run;
+    const maxY = ratioFrame ? rise * 1.28 : rise;
+    const frame = plotFrame(width, height);
+    const availW = Math.max(1, width - frame.left - frame.right);
+    const availH = Math.max(1, height - frame.top - frame.bottom);
+    const scale = Math.min(availW / (maxX - minX), availH / (maxY - minY));
+    const figW = (maxX - minX) * scale;
+    const figH = (maxY - minY) * scale;
+    const left = frame.left + (availW - figW) / 2;
+    const top = frame.top + (availH - figH) / 2;
+    const at = (mx: number, my: number): Pt => ({
+      x: left + (mx - minX) * scale,
+      y: top + (maxY - my) * scale,
+    });
+    poly = [at(0, 0), at(run, 0), at(0, rise)];
+  } else {
+    const base = positive(spec.labels.base, 4);
+    const tall = positive(spec.labels.height, 3);
+    const scale = Math.min((width * 0.5) / base, (bandH * 0.8) / tall);
+    const bw = base * scale;
+    const bh = tall * scale;
+    poly = [
+      { x: cx - bw / 2, y: cy + bh / 2 },
+      { x: cx + bw / 2, y: cy + bh / 2 },
+      { x: cx, y: cy - bh / 2 },
+    ];
+  }
+  strokePartial(ctx, [...poly, poly[0]], progress);
+  if (progress >= 1) {
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(poly[0].x, poly[0].y);
+    for (const point of poly.slice(1)) ctx.lineTo(point.x, point.y);
+    ctx.closePath();
+    ctx.fill();
+    if (spec.shape === "right-triangle") {
+      const run = Math.hypot(poly[1].x - poly[0].x, poly[1].y - poly[0].y);
+      const rise = Math.hypot(poly[2].x - poly[0].x, poly[2].y - poly[0].y);
+      const ratio = /\(A\)$/.test(spec.caption ?? "");
+      if (!ratio) {
+        squareOn(ctx, poly[0], poly[1], poly[2]);
+        squareOn(ctx, poly[0], poly[2], poly[1]);
+      }
+      const sizeB = Math.max(20, Math.min(46, run * 0.2));
+      const sizeA = Math.max(18, Math.min(40, rise * 0.42));
+      if (ratio) {
+        const centroid = {
+          x: (poly[0].x + poly[1].x + poly[2].x) / 3,
+          y: (poly[0].y + poly[1].y + poly[2].y) / 3,
+        };
+        const mid = (p: Pt, q: Pt): Pt => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
+        const outward = (point: Pt, dist: number): Pt => {
+          const dx = point.x - centroid.x;
+          const dy = point.y - centroid.y;
+          const len = Math.hypot(dx, dy) || 1;
+          return { x: point.x + (dx / len) * dist, y: point.y + (dy / len) * dist };
+        };
+        const sideA = outward(mid(poly[0], poly[2]), 26);
+        const sideB = outward(mid(poly[0], poly[1]), 26);
+        const sideC = outward(mid(poly[1], poly[2]), 26);
+        tag(ctx, spec.labels.a ?? "", sideA.x, sideA.y, 28);
+        tag(ctx, spec.labels.b ?? "", sideB.x, sideB.y, 28);
+        tag(ctx, spec.labels.c ?? "", sideC.x, sideC.y, 28);
+        const start = Math.atan2(poly[0].y - poly[1].y, poly[0].x - poly[1].x);
+        const end = Math.atan2(poly[2].y - poly[1].y, poly[2].x - poly[1].x);
+        let sweep = end - start;
+        while (sweep > Math.PI) sweep -= Math.PI * 2;
+        while (sweep < -Math.PI) sweep += Math.PI * 2;
+        ctx.beginPath();
+        ctx.arc(poly[1].x, poly[1].y, 26, start, start + sweep, sweep < 0);
+        ctx.stroke();
+        const bisect = start + sweep / 2;
+        tag(ctx, "A", poly[1].x + Math.cos(bisect) * 48, poly[1].y + Math.sin(bisect) * 48, 24);
+      } else {
+        tag(ctx, spec.labels.b ?? "", (poly[0].x + poly[1].x) / 2, poly[0].y + run / 2, sizeB);
+        tag(ctx, spec.labels.a ?? "", poly[0].x - rise / 2, (poly[0].y + poly[2].y) / 2, sizeA);
+        const midC = { x: (poly[1].x + poly[2].x) / 2, y: (poly[1].y + poly[2].y) / 2 };
+        const inwardX = (poly[0].x + poly[1].x + poly[2].x) / 3;
+        const inwardY = (poly[0].y + poly[1].y + poly[2].y) / 3;
+        const outX = midC.x - inwardX;
+        const outY = midC.y - inwardY;
+        const outLen = Math.hypot(outX, outY) || 1;
+        tag(ctx, spec.labels.c ?? "", midC.x + (outX / outLen) * 26, midC.y + (outY / outLen) * 18, Math.max(sizeA, 22));
+      }
+    } else if (spec.shape === "rectangle") {
+      const rw = poly[1].x - poly[0].x;
+      const rh = poly[2].y - poly[1].y;
+      const labelSize = Math.max(28, Math.min(Math.abs(rw), Math.abs(rh)) * 0.22);
+      tag(ctx, spec.labels.length ?? "", cx, poly[0].y + labelSize * 0.9, labelSize);
+      tag(ctx, spec.labels.width ?? "", poly[1].x - labelSize * 0.95, cy, labelSize);
+    } else if ((spec.labels.base ?? "").includes("°") || (spec.labels.height ?? "").includes("°")) {
+      const labelSize = Math.max(22, height * 0.045);
+      const centroid = {
+        x: (poly[0].x + poly[1].x + poly[2].x) / 3,
+        y: (poly[0].y + poly[1].y + poly[2].y) / 3,
+      };
+      const place = (point: Pt, text: string) => {
+        const dx = point.x - centroid.x;
+        const dy = point.y - centroid.y;
+        const len = Math.hypot(dx, dy) || 1;
+        tag(ctx, text, point.x + (dx / len) * 34, point.y + (dy / len) * 26, labelSize);
+      };
+      place(poly[0], spec.labels.base ?? "");
+      place(poly[1], spec.labels.height ?? "");
+      place(poly[2], "?");
+    } else {
+      const labelSize = Math.max(26, height * 0.05);
+      tag(ctx, spec.labels.base ?? "", cx, poly[0].y - 28, labelSize);
+      tag(ctx, spec.labels.height ?? "", cx, cy - 8, labelSize);
+    }
+  }
+  ctx.restore();
+}
+
+function drawCircle(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  time: number,
+  degrees: number,
+  richer: boolean,
+  text: string | undefined,
+): void {
+  const bandTop = height * 0.22;
+  const bandBottom = height * 0.68;
+  const bandH = Math.max(40, bandBottom - bandTop);
+  const radius = Math.max(28, Math.min(width * 0.16, bandH * 0.42));
+  const cy = bandTop + bandH / 2;
+  const cx = Math.min(width * (richer ? 0.28 : 0.32), width * 0.42);
+  ctx.save();
+  ctx.strokeStyle = DIM;
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(cx - radius - 16, cy);
+  ctx.lineTo(cx + radius + 12, cy);
+  ctx.moveTo(cx, cy - radius - 10);
+  ctx.lineTo(cx, cy + radius + 10);
+  ctx.stroke();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.stroke();
+  const fixed = (degrees * Math.PI) / 180;
+  const fixedPoint = { x: cx + radius * Math.cos(fixed), y: cy - radius * Math.sin(fixed) };
+  ctx.strokeStyle = GOLD;
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(fixedPoint.x, fixedPoint.y);
+  ctx.stroke();
+  dot(ctx, fixedPoint, GOLD, 4.5);
+  if (text) tag(ctx, text, fixedPoint.x + (fixedPoint.x >= cx ? 28 : -28), fixedPoint.y - 16, 22);
+  const sweep = settled(time) ? 1 : Math.min(1, time / 2.2);
+  const spin = fixed * sweep;
+  const livePoint = { x: cx + radius * Math.cos(spin), y: cy - radius * Math.sin(spin) };
+  if (!settled(time)) {
+    ctx.strokeStyle = BLUE;
+    ctx.shadowColor = BLUE;
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(livePoint.x, livePoint.y);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    dot(ctx, livePoint, BLUE, 4.5);
+  }
+  const x0 = cx + radius + 42;
+  const waveW = Math.max(48, width - x0 - 28);
+  ctx.strokeStyle = DIM;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(x0, cy);
+  ctx.lineTo(x0 + waveW, cy);
+  ctx.stroke();
+  const cycles = richer ? 1.35 : 1;
+  const steps = 96;
+  const waveAt = (unit: number, fn: (angle: number) => number) => {
+    const angle = unit * Math.PI * 2 * cycles;
+    return { x: x0 + unit * waveW, y: cy - fn(angle) * radius };
+  };
+  ctx.strokeStyle = "rgba(142, 200, 255, 0.35)";
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  for (let i = 0; i <= steps; i += 1) {
+    const point = waveAt(i / steps, Math.sin);
+    if (i === 0) ctx.moveTo(point.x, point.y);
+    else ctx.lineTo(point.x, point.y);
+  }
+  ctx.stroke();
+  const head = sweep;
+  ctx.strokeStyle = BLUE;
+  ctx.lineWidth = settled(time) ? 2.6 : 2.4;
+  ctx.beginPath();
+  const headSteps = Math.max(2, Math.floor(steps * head));
+  for (let i = 0; i <= headSteps; i += 1) {
+    const point = waveAt((head * i) / Math.max(1, headSteps), Math.sin);
+    if (i === 0) ctx.moveTo(point.x, point.y);
+    else ctx.lineTo(point.x, point.y);
+  }
+  ctx.stroke();
+  if (richer) {
+    ctx.strokeStyle = PINK;
+    ctx.beginPath();
+    for (let i = 0; i <= headSteps; i += 1) {
+      const point = waveAt((head * i) / Math.max(1, headSteps), Math.cos);
+      if (i === 0) ctx.moveTo(point.x, point.y);
+      else ctx.lineTo(point.x, point.y);
+    }
+    ctx.stroke();
+  }
+  if (!settled(time)) {
+    const trace = waveAt(head, Math.sin);
+    ctx.setLineDash([4, 5]);
+    ctx.strokeStyle = "rgba(142, 200, 255, 0.55)";
+    ctx.beginPath();
+    ctx.moveTo(livePoint.x, livePoint.y);
+    ctx.lineTo(trace.x, trace.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    dot(ctx, trace, BLUE, 4);
+  }
+  ctx.restore();
+  caption(ctx, text);
+}
+
+function hexAlpha(hex: string, alpha: number): string {
+  const value = hex.replace("#", "");
+  const red = Number.parseInt(value.slice(0, 2), 16);
+  const green = Number.parseInt(value.slice(2, 4), 16);
+  const blue = Number.parseInt(value.slice(4, 6), 16);
+  return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
+}
+
+function wireCube(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, time: number): void {
+  const yaw = time * 0.55;
+  const pitch = 0.55;
+  const project = (x: number, y: number, z: number): Pt => {
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const xz = x * cosY - z * sinY;
+    const zz = x * sinY + z * cosY;
+    const cosP = Math.cos(pitch);
+    const sinP = Math.sin(pitch);
+    const yy = y * cosP - zz * sinP;
+    const z2 = y * sinP + zz * cosP;
+    const scale = 2.6 / (z2 + 4.2);
+    return { x: cx + xz * size * scale, y: cy + yy * size * scale };
+  };
+  const corners: ReadonlyArray<readonly [number, number, number]> = [
+    [-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1],
+    [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1],
+  ];
+  const pts = corners.map(([x, y, z]) => project(x, y, z));
+  const edges: ReadonlyArray<readonly [number, number]> = [
+    [0, 1], [1, 2], [2, 3], [3, 0],
+    [4, 5], [5, 6], [6, 7], [7, 4],
+    [0, 4], [1, 5], [2, 6], [3, 7],
+  ];
+  ctx.beginPath();
+  for (const [a, b] of edges) {
+    ctx.moveTo(pts[a].x, pts[a].y);
+    ctx.lineTo(pts[b].x, pts[b].y);
+  }
+  ctx.stroke();
+}
+
+function unlockMotif(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  level: number,
+  time: number,
+  accent: string,
+): void {
+  const cx = width / 2;
+  const cy = height * 0.4;
+  ctx.strokeStyle = accent;
+  ctx.fillStyle = accent;
+  ctx.lineWidth = 3;
+  ctx.lineJoin = "round";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const rest = settled(time);
+  if (level <= 2) {
+    const scale = rest ? 1 : 1 + Math.sin(time * 2) * 0.035;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(scale, scale);
+    ctx.font = `600 92px ${SANS}`;
+    ctx.fillText("√x²", 0, 0);
+    ctx.restore();
+    return;
+  }
+  if (level === 3) {
+    const slide = rest ? 0 : Math.sin(time * 1.7) * 16;
+    ctx.font = "600 44px Cascadia Mono, Consolas, monospace";
+    ctx.fillText("3x", cx - 78 - slide, cy);
+    ctx.fillText("=", cx, cy);
+    ctx.fillText("12", cx + 82 + slide, cy);
+    return;
+  }
+  if (level === 6) {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 64);
+    ctx.lineTo(cx + 86, cy + 52);
+    ctx.lineTo(cx - 86, cy + 52);
+    ctx.closePath();
+    ctx.globalAlpha = rest ? 0.4 : 0.25 + 0.2 * Math.sin(time);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.stroke();
+    return;
+  }
+  if (level === 7 || level === 8) {
+    const radius = Math.min(width, height) * 0.16;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.stroke();
+    const angle = rest ? Math.PI / 4 : time * 0.9;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + radius * Math.cos(angle), cy - radius * Math.sin(angle));
+    ctx.stroke();
+    return;
+  }
+  if (level === 9) {
+    ctx.beginPath();
+    for (let i = 0; i <= 36; i += 1) {
+      const x = cx - 130 + (i / 36) * 260;
+      const y = cy + 36 - Math.sin((i / 36) * Math.PI) * 78;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    const unit = rest ? 0.5 : 0.5 + 0.34 * Math.sin(time);
+    const x = cx - 130 + unit * 260;
+    const y = cy + 36 - Math.sin(unit * Math.PI) * 78;
+    ctx.beginPath();
+    ctx.moveTo(x - 46, y + 18);
+    ctx.lineTo(x + 46, y - 18);
+    ctx.stroke();
+    return;
+  }
+  if (level >= 10) {
+    wireCube(ctx, cx, cy, 78, rest ? 0.9 : time);
+    return;
+  }
+  ctx.beginPath();
+  for (let i = 0; i <= 40; i += 1) {
+    const unit = -1 + (i / 40) * 2;
+    const x = cx + unit * 120;
+    const y = cy - 10 + unit * unit * 70;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+  const unit = rest ? 0 : Math.sin(time * 0.95);
+  dot(ctx, { x: cx + unit * 120, y: cy - 10 + unit * unit * 70 }, accent, 5);
+}
+
+export function mountBreakout(host: HTMLElement, tier: { level: number; title: string }): void {
+  host.hidden = false;
+  host.replaceChildren();
+  const accent = ACCENT[tier.level] ?? GOLD;
+  live(host, "breakout-canvas", (ctx, width, height, time) => {
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, width, height);
+    if (time < 0.9 && !prefersStill()) {
+      const fade = 1 - time / 0.9;
+      const slices = 14;
+      for (let i = 0; i < slices; i += 1) {
+        const y = (i / slices) * height;
+        const band = height / slices;
+        const shift = Math.sin(time * 48 + i * 1.7) * 30 * fade;
+        ctx.fillStyle = i % 2 === 0 ? `rgba(142, 200, 255, ${0.16 * fade})` : `rgba(255, 210, 122, ${0.14 * fade})`;
+        ctx.fillRect(shift, y, width, Math.max(1, band - 2));
+      }
+      ctx.fillStyle = "#cccccc";
+      ctx.font = "600 40px Cascadia Mono, Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(tier.title, width / 2 + Math.sin(time * 90) * 12 * fade, height / 2);
+      return;
+    }
+    const settle = prefersStill() ? 1 : Math.min(1, (time - 0.9) / 0.4);
+    const glow = ctx.createRadialGradient(width / 2, height * 0.42, 10, width / 2, height * 0.42, Math.max(width, height) * 0.5);
+    glow.addColorStop(0, hexAlpha(accent, 0.4 * settle));
+    glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, width, height);
+    ctx.save();
+    ctx.globalAlpha = settle;
+    unlockMotif(ctx, width, height, tier.level, time, accent);
+    ctx.fillStyle = "#f2f2f2";
+    ctx.font = "600 28px Cascadia Mono, Consolas, monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText(tier.title, width / 2, height * 0.78);
+    ctx.restore();
+  });
+}
+
+function drawBalance(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  time: number,
+  spec: Extract<VisualSpec, { kind: "balance" }>,
+): void {
+  const cx = width / 2;
+  const cy = height * 0.5;
+  const beam = Math.min(width * 0.34, 560);
+  const still = prefersStill();
+  const frozen = still || settled(time);
+  const equation = spec.caption !== "like terms";
+  const tilt = equation || still ? 0 : frozen ? 0.05 : Math.sin(time * 1.35) * 0.1;
+  const end = (side: number): Pt => ({
+    x: cx + Math.cos(tilt) * beam * side,
+    y: cy + Math.sin(tilt) * beam * side,
+  });
+  const left = end(-1);
+  const right = end(1);
+  ctx.save();
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.fillStyle = "rgba(255, 210, 122, 0.95)";
+  ctx.beginPath();
+  ctx.moveTo(cx - 54, cy + 86);
+  ctx.lineTo(cx + 54, cy + 86);
+  ctx.lineTo(cx, cy + 4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = "rgba(213, 221, 230, 0.4)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(cx - beam * 0.42, cy + 86);
+  ctx.lineTo(cx + beam * 0.42, cy + 86);
+  ctx.stroke();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(left.x, left.y);
+  ctx.lineTo(right.x, right.y);
+  ctx.stroke();
+  const like = spec.caption === "like terms";
+  const slide = !frozen && like ? Math.sin(time * 0.95) * Math.min(96, beam * 0.2) : 0;
+  const drop = frozen ? 1 : Math.min(1, time / 0.6);
+  const pan = (at: Pt, text: string, side: number) => {
+    const sway = frozen ? 0 : Math.sin(time * 2.15 + side) * 12;
+    const hang = (108 + sway) * (0.2 + 0.8 * drop);
+    const x = at.x + side * slide;
+    const y = at.y + hang;
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(at.x, at.y);
+    ctx.lineTo(x, y - 10);
+    ctx.stroke();
+    const fontSize = Math.max(36, Math.min(56, width * 0.04));
+    ctx.font = `600 ${Math.round(fontSize)}px ${SANS}`;
+    const wide = Math.max(128, Math.min(width * 0.26, ctx.measureText(text).width + 56));
+    ctx.beginPath();
+    ctx.moveTo(x - wide / 2, y);
+    ctx.quadraticCurveTo(x, y + 28, x + wide / 2, y);
+    ctx.stroke();
+    tag(ctx, text, x, y + fontSize * 0.95, fontSize);
+  };
+  pan(left, spec.left, -1);
+  pan(right, spec.right, 1);
+  ctx.restore();
+}
+
+function drawPowerTerm(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  base: number,
+  exponent: number,
+  size: number,
+): void {
+  ctx.font = `600 ${Math.round(size)}px ${SANS}`;
+  ctx.fillStyle = PAPER;
+  ctx.fillText(String(base), x, y);
+  ctx.font = `600 ${Math.round(size * 0.46)}px ${SANS}`;
+  ctx.fillStyle = "#8ec8ff";
+  ctx.fillText(String(exponent), x + size * 0.46, y - size * 0.48);
+}
+
+function drawPowers(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  time: number,
+  spec: Extract<VisualSpec, { kind: "powers" }>,
+): void {
+  const maxExp = Math.max(spec.left, spec.right, 1);
+  const x1 = maxExp + 0.4;
+  const steps = 64;
+  const raw: Pt[] = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const x = (x1 * i) / steps;
+    raw.push({ x, y: (spec.base ** x) ** 0.42 });
+  }
+  const seen = new Set<number>();
+  const marks: { x: number; y: number; exp: number }[] = [];
+  const exponents = spec.mode === "tower" ? [spec.left] : [spec.left, spec.right];
+  for (const exp of exponents) {
+    if (seen.has(exp)) continue;
+    seen.add(exp);
+    marks.push({ x: exp, y: (spec.base ** exp) ** 0.42, exp });
+  }
+  const box = bounds([...raw, ...marks]);
+  const map = equalMapper(box, width, height);
+  axes(ctx, map, box, width, height);
+  const pts = raw.map(map);
+  const reveal = intro(time, 1.15);
+  ctx.save();
+  ctx.lineWidth = 3.4;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.strokeStyle = GOLD;
+  ctx.shadowColor = GOLD;
+  ctx.save();
+  ctx.globalAlpha = 0.32;
+  ctx.shadowBlur = 0;
+  strokePartial(ctx, pts, 1);
+  ctx.restore();
+  ctx.shadowBlur = 16;
+  strokePartial(ctx, pts, reveal);
+  ctx.restore();
+  if (pts.length > 1 && !settled(time)) dot(ctx, along(pts, reveal * 0.999), GOLD, 5.2);
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (const mark of marks) {
+    const point = map(mark);
+    dot(ctx, point, PINK, 6);
+    drawPowerTerm(ctx, point.x, point.y - 46, spec.base, mark.exp, 40);
+  }
+  if (spec.mode === "tower" && marks[0]) {
+    const inner = map(marks[0]);
+    const orbit = prefersStill() || settled(time) ? 0 : Math.sin(time * 1.15) * 8;
+    ctx.font = `600 28px ${SANS}`;
+    ctx.fillStyle = GOLD;
+    ctx.fillText(String(spec.right), inner.x + 64, inner.y - 102 + orbit);
+  }
+  ctx.restore();
+}
+
+function parseLinear(raw: string): { slope: number; intercept: number } | null {
+  const text = raw.replace(/\s+/g, "");
+  if (!text) return null;
+  if (!text.includes("x")) {
+    const intercept = Number(text);
+    return Number.isFinite(intercept) ? { slope: 0, intercept } : null;
+  }
+  const match = /^([+-]?(?:\d+)?)x([+-]\d+)?$/.exec(text);
+  if (!match) return null;
+  const slopeToken = match[1] ?? "";
+  const slope = slopeToken === "" || slopeToken === "+" ? 1 : slopeToken === "-" ? -1 : Number(slopeToken);
+  const intercept = match[2] ? Number(match[2]) : 0;
+  if (!Number.isFinite(slope) || !Number.isFinite(intercept)) return null;
+  return { slope, intercept };
+}
+
+function readField(lines: readonly string[], name: string): number | null {
+  for (const line of lines) {
+    const match = new RegExp(`^${name}\\s*=\\s*(-?\\d+)$`).exec(line.trim());
+    if (match) return Number(match[1]);
+  }
+  return null;
+}
+
+function strokeCurve(
+  ctx: CanvasRenderingContext2D,
+  pts: readonly Pt[],
+  time: number,
+  color: string,
+): void {
+  const reveal = intro(time, 1.1);
+  ctx.save();
+  ctx.lineWidth = 3.4;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.strokeStyle = color;
+  ctx.shadowColor = color;
+  ctx.save();
+  ctx.globalAlpha = 0.3;
+  ctx.shadowBlur = 0;
+  strokePartial(ctx, pts, 1);
+  ctx.restore();
+  ctx.shadowBlur = 16;
+  strokePartial(ctx, pts, reveal);
+  ctx.restore();
+  if (pts.length > 1 && !settled(time)) dot(ctx, along(pts, reveal * 0.999), color, 7);
+}
+
+function drawEquationScene(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  time: number,
+  slope: number,
+  intercept: number,
+  right: number,
+): void {
+  const crossing = Math.abs(slope) > 1e-6 ? (right - intercept) / slope : 0;
+  const x0 = crossing - 6;
+  const x1 = crossing + 6;
+  const curve: Pt[] = [];
+  for (let i = 0; i <= 48; i += 1) {
+    const x = x0 + ((x1 - x0) * i) / 48;
+    curve.push({ x, y: slope * x + intercept });
+  }
+  const level = [{ x: x0, y: right }, { x: x1, y: right }];
+  const box = bounds([...curve, ...level]);
+  const map = equalMapper(box, width, height);
+  axes(ctx, map, box, width, height);
+  ctx.save();
+  ctx.strokeStyle = "rgba(255, 154, 213, 0.8)";
+  ctx.lineWidth = 1.6;
+  ctx.setLineDash([7, 7]);
+  const from = map(level[0]);
+  const to = map(level[1]);
+  ctx.beginPath();
+  ctx.moveTo(from.x, from.y);
+  ctx.lineTo(to.x, to.y);
+  ctx.stroke();
+  ctx.restore();
+  strokeCurve(ctx, curve.map(map), time, GOLD);
+  if (Math.abs(slope) > 1e-6) {
+    const point = map({ x: crossing, y: right });
+    const near = map({ x: crossing - 1, y: slope * (crossing - 1) + intercept });
+    const size = readingSize(width);
+    const spot = placeLabel(ctx, "?", point, { x: point.x - near.x, y: point.y - near.y }, { x: point.x, y: point.y + 36 }, size);
+    dot(ctx, point, PINK, 7);
+    tag(ctx, "?", spot.x, spot.y, size);
+  }
+}
+
+function drawGeometricScene(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  time: number,
+  first: number,
+  ratio: number,
+  n: number,
+): void {
+  const count = Math.max(2, Math.min(n, 8));
+  const raw: Pt[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const y = first * ratio ** i;
+    raw.push({ x: i + 1, y: Math.sign(y) * Math.abs(y) ** 0.42 });
+  }
+  const box = bounds(raw);
+  const map = equalMapper(box, width, height);
+  axes(ctx, map, box, width, height);
+  const pts = raw.map(map);
+  strokeCurve(ctx, pts, time, GOLD);
+  pts.forEach((point, index) => {
+    dot(ctx, point, index === pts.length - 1 ? PINK : GOLD, 7);
+    if (index !== pts.length - 1) return;
+    const prev = pts[index - 1] ?? point;
+    const size = readingSize(width);
+    const spot = placeLabel(ctx, "?", point, { x: point.x - prev.x, y: point.y - prev.y }, { x: point.x, y: point.y + 36 }, size);
+    tag(ctx, "?", spot.x, spot.y, size);
+  });
+}
+
+function drawCompositionScene(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  time: number,
+  f: { slope: number; intercept: number },
+  g: { slope: number; intercept: number },
+): void {
+  const left: Pt[] = [];
+  const right: Pt[] = [];
+  for (let i = 0; i <= 48; i += 1) {
+    const x = -6 + (12 * i) / 48;
+    left.push({ x, y: g.slope * x + g.intercept });
+    right.push({ x, y: f.slope * x + f.intercept });
+  }
+  const box = bounds([...left, ...right]);
+  const map = equalMapper(box, width, height);
+  axes(ctx, map, box, width, height);
+  strokeCurve(ctx, left.map(map), time, GOLD);
+  strokeCurve(ctx, right.map(map), time, BLUE);
+  if (!settled(time)) {
+    const t = -6 + Math.min(1, time / 2.2) * 12;
+    const gPoint = map({ x: t, y: g.slope * t + g.intercept });
+    const fPoint = map({ x: t, y: f.slope * t + f.intercept });
+    dot(ctx, gPoint, GOLD, 7);
+    dot(ctx, fPoint, PINK, 7);
+  }
+  const markX = 2.5;
+  const fMark = map({ x: markX, y: f.slope * markX + f.intercept });
+  const gMark = map({ x: markX, y: g.slope * markX + g.intercept });
+  const fNear = map({ x: markX - 1, y: f.slope * (markX - 1) + f.intercept });
+  const gNear = map({ x: markX - 1, y: g.slope * (markX - 1) + g.intercept });
+  const size = readingSize(width);
+  const fTag = placeLabel(ctx, "f", fMark, { x: fMark.x - fNear.x, y: fMark.y - fNear.y }, gMark, size);
+  const gTag = placeLabel(ctx, "g", gMark, { x: gMark.x - gNear.x, y: gMark.y - gNear.y }, fMark, size);
+  tag(ctx, "f", fTag.x, fTag.y, size, BLUE);
+  tag(ctx, "g", gTag.x, gTag.y, size, GOLD);
+}
+
+function drawCardScene(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  time: number,
+  spec: Extract<VisualSpec, { kind: "card" }>,
+): void {
+  const equation = spec.lines.find((line) => line.includes("x") && line.includes("="));
+  if (equation) {
+    const [leftRaw, rightRaw] = equation.split("=");
+    const left = parseLinear(leftRaw ?? "");
+    const right = Number((rightRaw ?? "").replace(/\s+/g, ""));
+    if (left && Number.isFinite(right) && spec.lines.length === 1) {
+      drawEquationScene(ctx, width, height, time, left.slope, left.intercept, right);
+      return;
+    }
+  }
+  if (spec.caption === "geometric sequence") {
+    const first = readField(spec.lines, "a₁");
+    const ratio = readField(spec.lines, "r");
+    const n = readField(spec.lines, "n");
+    if (first !== null && ratio !== null && n !== null && n > 1) {
+      drawGeometricScene(ctx, width, height, time, first, ratio, n);
+      return;
+    }
+  }
+  if (spec.caption === "composition" && spec.lines.length >= 2) {
+    const f = parseLinear(spec.lines[0]?.split("=")[1] ?? "");
+    const g = parseLinear(spec.lines[1]?.split("=")[1] ?? "");
+    if (f && g) {
+      drawCompositionScene(ctx, width, height, time, f, g);
+      return;
+    }
+  }
+  const samples: Pt[] = [];
+  for (const line of spec.lines) {
+    const matches = line.match(/-?\d+/g) ?? [];
+    for (const token of matches) samples.push({ x: samples.length, y: Number(token) });
+  }
+  const raw = samples.length >= 2 ? samples : [{ x: 0, y: 0 }, { x: 1, y: 1 }, { x: 2, y: 0 }];
+  const box = bounds(raw);
+  const map = equalMapper(box, width, height);
+  axes(ctx, map, box, width, height);
+  strokeCurve(ctx, raw.map(map), time, GOLD);
+}
+
+function arrowHead(ctx: CanvasRenderingContext2D, from: Pt, to: Pt, color: string): void {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 1.5) return;
+  const ux = dx / len;
+  const uy = dy / len;
+  const head = Math.min(8, len * 0.42);
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 8;
+  ctx.beginPath();
+  ctx.moveTo(to.x, to.y);
+  ctx.lineTo(to.x - ux * head - uy * head * 0.42, to.y - uy * head + ux * head * 0.42);
+  ctx.lineTo(to.x - ux * head + uy * head * 0.42, to.y - uy * head - ux * head * 0.42);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawSurface(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  time: number,
+  spec: Extract<VisualSpec, { kind: "surface" }>,
+): void {
+  const rows = spec.rows;
+  const across = rows[0]?.length ?? 0;
+  if (rows.length < 2 || across < 2) return;
+  let zMin = Infinity;
+  let zMax = -Infinity;
+  for (const row of rows) {
+    for (const z of row) {
+      if (!Number.isFinite(z)) continue;
+      zMin = Math.min(zMin, z);
+      zMax = Math.max(zMax, z);
+    }
+  }
+  if (!Number.isFinite(zMin)) return;
+  if (zMax - zMin < 1e-6) {
+    zMin -= 1;
+    zMax += 1;
+  }
+  const project = (col: number, row: number, z: number): Pt => {
+    const u = col / (across - 1) - 0.5;
+    const v = row / (rows.length - 1) - 0.5;
+    const zn = (z - zMin) / (zMax - zMin);
+    return {
+      x: width * 0.5 + (u - v) * width * 0.34,
+      y: height * 0.56 + (u + v) * height * 0.15 - zn * height * 0.3,
+    };
+  };
+  const reveal = intro(time, 1.35);
+  const rowCount = Math.max(2, Math.ceil(rows.length * reveal));
+  ctx.save();
+  ctx.lineWidth = 1.35;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  const strokeRow = (row: number, color: string) => {
+    const line = rows[row];
+    if (!line) return;
+    ctx.strokeStyle = color;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    for (let col = 0; col < line.length; col += 1) {
+      const point = project(col, row, line[col] ?? 0);
+      if (col === 0) ctx.moveTo(point.x, point.y);
+      else ctx.lineTo(point.x, point.y);
+    }
+    ctx.stroke();
+  };
+  for (let row = 0; row < rowCount; row += 1) strokeRow(row, BLUE);
+  ctx.strokeStyle = "rgba(255, 210, 122, 0.8)";
+  ctx.shadowColor = GOLD;
+  for (let col = 0; col < across; col += 1) {
+    ctx.beginPath();
+    for (let row = 0; row < rowCount; row += 1) {
+      const point = project(col, row, rows[row]?.[col] ?? 0);
+      if (row === 0) ctx.moveTo(point.x, point.y);
+      else ctx.lineTo(point.x, point.y);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawLevels(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  time: number,
+  spec: Extract<VisualSpec, { kind: "levels" }>,
+): void {
+  const curves = spec.curves.filter((curve) => curve.length > 0);
+  const flat = curves.flat();
+  if (flat.length === 0) return;
+  const box = bounds(flat);
+  const map = equalMapper(box, width, height);
+  axes(ctx, map, box, width, height);
+  curves.forEach((curve, index) => {
+    const mapped = curve.map(map);
+    if (mapped.length === 1) {
+      const only = mapped[0];
+      if (only) dot(ctx, only, GOLD, 4);
+      return;
+    }
+    strokeCurve(ctx, mapped, time, index % 2 === 0 ? GOLD : BLUE);
+  });
+}
+
+function drawField(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  time: number,
+  spec: Extract<VisualSpec, { kind: "field" }>,
+): void {
+  const pieces: Pt[] = [];
+  for (const mark of spec.arrows) {
+    pieces.push({ x: mark.x, y: mark.y }, { x: mark.x + mark.dx, y: mark.y + mark.dy });
+  }
+  if (spec.curve) pieces.push(...spec.curve);
+  if (pieces.length === 0) return;
+  const box = bounds(pieces);
+  const map = equalMapper(box, width, height);
+  axes(ctx, map, box, width, height);
+  const reveal = intro(time, 1.25);
+  spec.arrows.forEach((mark, index) => {
+    const from = map({ x: mark.x, y: mark.y });
+    const tip = map({ x: mark.x + mark.dx, y: mark.y + mark.dy });
+    const to = { x: from.x + (tip.x - from.x) * reveal, y: from.y + (tip.y - from.y) * reveal };
+    ctx.save();
+    ctx.strokeStyle = BLUE;
+    ctx.shadowColor = BLUE;
+    ctx.shadowBlur = 6;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(to.x, to.y);
+    ctx.stroke();
+    ctx.restore();
+    arrowHead(ctx, from, to, BLUE);
+    if (index % 5 === 0) dot(ctx, to, GOLD, 3.2);
+  });
+  if (spec.curve && spec.curve.length > 1) strokeCurve(ctx, spec.curve.map(map), time, PINK);
+}
+
+function drawSlopeField(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  time: number,
+  spec: Extract<VisualSpec, { kind: "slope-field" }>,
+): void {
+  const pieces: Pt[] = [];
+  for (const mark of spec.marks) {
+    const slope = Number.isFinite(mark.slope) ? Math.max(-12, Math.min(12, mark.slope)) : 0;
+    const norm = Math.hypot(1, slope) || 1;
+    const dx = 0.18 / norm;
+    const dy = (0.18 * slope) / norm;
+    pieces.push({ x: mark.x - dx, y: mark.y - dy }, { x: mark.x + dx, y: mark.y + dy });
+  }
+  if (spec.curve) pieces.push(...spec.curve);
+  if (pieces.length === 0) return;
+  const box = bounds(pieces);
+  const map = equalMapper(box, width, height);
+  axes(ctx, map, box, width, height);
+  const reveal = intro(time, 1.05);
+  ctx.save();
+  ctx.strokeStyle = "rgba(213, 221, 230, 0.8)";
+  ctx.lineWidth = 1.45;
+  ctx.lineCap = "round";
+  for (const mark of spec.marks) {
+    const slope = Number.isFinite(mark.slope) ? Math.max(-12, Math.min(12, mark.slope)) : 0;
+    const norm = Math.hypot(1, slope) || 1;
+    const dx = (0.18 / norm) * reveal;
+    const dy = ((0.18 * slope) / norm) * reveal;
+    const from = map({ x: mark.x - dx, y: mark.y - dy });
+    const to = map({ x: mark.x + dx, y: mark.y + dy });
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(to.x, to.y);
+    ctx.stroke();
+  }
+  ctx.restore();
+  if (spec.curve && spec.curve.length > 1) strokeCurve(ctx, spec.curve.map(map), time, GOLD);
+}
+
+function drawBars(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  time: number,
+  spec: Extract<VisualSpec, { kind: "bars" }>,
+): void {
+  if (spec.bars.length === 0) return;
+  const pts = spec.bars.flatMap((bar) => [
+    { x: bar.x, y: 0 },
+    { x: bar.x, y: bar.h },
+  ]);
+  const box = bounds(pts);
+  if (box.minY > 0) box.minY = 0;
+  const map = mapper(box, width, height);
+  axes(ctx, map, box, width, height);
+  const reveal = intro(time, 1.1);
+  const xs = spec.bars.map((bar) => bar.x);
+  const lo = Math.min(...xs);
+  const hi = Math.max(...xs);
+  const gap = hi > lo ? hi - lo : Math.max(1, box.maxX - box.minX);
+  const packed = hi > lo ? (gap / Math.max(1, spec.bars.length)) * 0.7 : gap * 0.16;
+  const slot = Math.min(packed, gap * 0.16);
+  spec.bars.forEach((bar, index) => {
+    const left = map({ x: bar.x - slot / 2, y: 0 });
+    const right = map({ x: bar.x + slot / 2, y: 0 });
+    const top = map({ x: bar.x, y: bar.h * reveal });
+    const base = map({ x: bar.x, y: 0 });
+    const shaded = index === spec.shade;
+    ctx.fillStyle = shaded ? "rgba(255, 154, 213, 0.88)" : "rgba(142, 200, 255, 0.78)";
+    const x = Math.min(left.x, right.x);
+    const y = Math.min(top.y, base.y);
+    ctx.fillRect(x, y, Math.max(3, Math.abs(right.x - left.x)), Math.max(1, Math.abs(base.y - top.y)));
+  });
+}
+
+const GRAPH_TIERS = new Set([
+  "algebra-1",
+  "algebra-2",
+  "precalculus",
+  "calculus",
+  "multivariable",
+  "vector-calculus",
+  "differential-equations",
+  "probability",
+]);
+
+export function mountTierScene(host: HTMLElement, spec: VisualSpec, tier: string): boolean {
+  if (spec.kind === "card" && tier !== "roots" && tier !== "arithmetic" && tier !== "") {
+    if (spec.lines.some((line) => line.includes("?"))) return false;
+    live(host, "live-canvas", (ctx, width, height, time) => drawCardScene(ctx, width, height, time, spec));
+    return true;
+  }
+  if (spec.kind === "powers") {
+    live(host, "live-canvas", (ctx, width, height, time) => drawPowers(ctx, width, height, time, spec));
+    return true;
+  }
+  if (spec.kind === "balance") {
+    live(host, "live-canvas", (ctx, width, height, time) => drawBalance(ctx, width, height, time, spec));
+    return true;
+  }
+  if (spec.kind === "plot" && GRAPH_TIERS.has(tier)) {
+    live(host, "live-canvas", (ctx, width, height, time) => drawPlot(ctx, width, height, time, spec, tier));
+    return true;
+  }
+  if (spec.kind === "surface") {
+    live(host, "live-canvas", (ctx, width, height, time) => drawSurface(ctx, width, height, time, spec));
+    return true;
+  }
+  if (spec.kind === "levels") {
+    live(host, "live-canvas", (ctx, width, height, time) => drawLevels(ctx, width, height, time, spec));
+    return true;
+  }
+  if (spec.kind === "field") {
+    live(host, "live-canvas", (ctx, width, height, time) => drawField(ctx, width, height, time, spec));
+    return true;
+  }
+  if (spec.kind === "slope-field") {
+    live(host, "live-canvas", (ctx, width, height, time) => drawSlopeField(ctx, width, height, time, spec));
+    return true;
+  }
+  if (spec.kind === "bars") {
+    live(host, "live-canvas", (ctx, width, height, time) => drawBars(ctx, width, height, time, spec));
+    return true;
+  }
+  if (spec.kind === "plane" && (tier === "algebra-1" || tier === "precalculus")) {
+    live(host, "live-canvas", (ctx, width, height, time) => drawPlane(ctx, width, height, time, spec, tier));
+    return true;
+  }
+  if (spec.kind === "tangent" && tier === "calculus") {
+    live(host, "live-canvas", (ctx, width, height, time) => drawTangent(ctx, width, height, time, spec));
+    return true;
+  }
+  if (spec.kind === "shape" && (tier === "geometry" || tier === "trigonometry")) {
+    live(host, "live-canvas", (ctx, width, height, time) => drawShape(ctx, width, height, time, spec));
+    return true;
+  }
+  if (spec.kind === "unit-circle" && (tier === "trigonometry" || tier === "precalculus")) {
+    const richer = tier === "precalculus";
+    live(host, "live-canvas", (ctx, width, height, time) =>
+      drawCircle(ctx, width, height, time, rayDegrees(spec.rayLabel, spec.degrees), richer, spec.rayLabel),
+    );
+    return true;
+  }
+  return false;
+}
+
+function makeMote(width: number, height: number): Mote {
+  return {
+    x: Math.random() * width,
+    y: Math.random() * height,
+    r: 1.1 + Math.random() * 1.8,
+    v: 0.12 + Math.random() * 0.35,
+    hue: 30 + Math.random() * 50 + ambientLevel * 18,
+  };
+}
+
+function paintAmbient(now: number): void {
+  const canvas = ambientCanvas;
+  if (!canvas) return;
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  const ratio = Math.min(window.devicePixelRatio || 1, 3);
+  const bitmapW = Math.floor(width * ratio);
+  const bitmapH = Math.floor(height * ratio);
+  if (canvas.width !== bitmapW || canvas.height !== bitmapH) {
+    canvas.width = bitmapW;
+    canvas.height = bitmapH;
+  }
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  const wash = ctx.createRadialGradient(width * 0.5, 0, 8, width * 0.5, height * 0.15, Math.max(width, height) * 0.75);
+  wash.addColorStop(0, `rgba(90, 150, 210, ${Math.min(0.2, 0.025 + ambientLevel * 0.012)})`);
+  wash.addColorStop(1, "rgba(0, 0, 0, 0)");
+  ctx.fillStyle = wash;
+  ctx.fillRect(0, 0, width, height);
+  const still = prefersStill();
+  for (const mote of motes) {
+    if (!still) {
+      mote.y -= mote.v * (0.6 + ambientLevel * 0.08);
+      mote.x += Math.sin(now / 900 + mote.hue) * 0.18;
+      if (mote.y < -8) {
+        mote.y = height + 8;
+        mote.x = Math.random() * width;
+      }
+    }
+    ctx.fillStyle = `hsla(${mote.hue}, 75%, 74%, ${0.12 + ambientLevel * 0.025})`;
+    ctx.beginPath();
+    ctx.arc(mote.x, mote.y, mote.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+export function syncAmbient(level: number): void {
+  ambientLevel = level;
+  if (level < 2) {
+    ambientStopped = true;
+    cancelAnimationFrame(ambientFrame);
+    ambientCanvas?.remove();
+    ambientCanvas = null;
+    motes = [];
+    return;
+  }
+  const width = window.innerWidth || 1;
+  const height = window.innerHeight || 1;
+  const count = 8 + level * 4;
+  if (!ambientCanvas) {
+    ambientCanvas = document.createElement("canvas");
+    ambientCanvas.className = "ambient";
+    ambientCanvas.setAttribute("aria-hidden", "true");
+    document.body.prepend(ambientCanvas);
+    ambientStopped = false;
+    const loop = (now: number) => {
+      if (ambientStopped || !ambientCanvas) return;
+      ambientFrame = requestAnimationFrame(loop);
+      if (document.hidden) return;
+      paintAmbient(now);
+    };
+    ambientFrame = requestAnimationFrame(loop);
+  }
+  while (motes.length < count) motes.push(makeMote(width, height));
+  if (motes.length > count) motes.length = count;
+}

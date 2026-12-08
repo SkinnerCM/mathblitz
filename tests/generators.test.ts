@@ -7,7 +7,8 @@ import {
 } from "../web/src/generators";
 import { gradeAnswer } from "../web/src/check";
 import { TIERS } from "../web/src/state/progression";
-import type { Problem } from "../web/src/types";
+import { shownInPrompt } from "../web/src/generators/format";
+import type { Problem, VisualSpec } from "../web/src/types";
 
 const arithmeticOptions = [
   { op: "add" as const, digits: 2 },
@@ -21,14 +22,16 @@ function answerValues(problem: Problem): number[] {
 }
 
 describe("tier generators", () => {
-  it("exposes ten ordered tiers", () => {
+  it("exposes the ordered tiers", () => {
     expect(TIERS.map((tier) => tier.id)).toEqual([
       "arithmetic", "roots", "pre-algebra", "algebra-1", "algebra-2",
       "geometry", "trigonometry", "precalculus", "calculus", "linear-algebra",
+      "multivariable", "vector-calculus", "differential-equations", "probability",
     ]);
     expect(TIERS.map((tier) => tier.minScore)).toEqual([
       0, 400, 800, 1300, 1800,
       2400, 3000, 3700, 4500, 5400,
+      6400, 7500, 8700, 10000,
     ]);
   });
 
@@ -78,6 +81,89 @@ describe("tier generators", () => {
     }
   });
 });
+
+function exposedNumbers(visual: VisualSpec | undefined): number[] {
+  if (!visual) return [];
+  const texts: string[] = [];
+  if (visual.kind === "shape") texts.push(...Object.values(visual.labels));
+  if (visual.kind === "plot") for (const mark of visual.marks ?? []) if (mark.label) texts.push(mark.label);
+  if (visual.kind === "plane") for (const point of visual.points) if (point.label) texts.push(point.label);
+  if (visual.kind === "unit-circle" && visual.rayLabel) texts.push(visual.rayLabel);
+  if (visual.kind === "vectors") {
+    for (const vector of visual.vectors) texts.push(vector.label);
+  }
+  const numbers: number[] = [];
+  for (const text of texts) {
+    if (/^-?\d+(?:\.\d+)?$/.test(text.trim())) numbers.push(Number(text));
+  }
+  return numbers;
+}
+
+describe("visuals do not print the answer", () => {
+  it("keeps answer values off labels across seeds", () => {
+    for (const tier of TIERS) {
+      if (tier.id === "arithmetic") continue;
+      for (let seed = 0; seed < 40; seed += 1) {
+        const problem = makeProblem(tier.id, mulberry32(seed + tier.minScore));
+        const answers = answerValues(problem);
+        for (const shown of exposedNumbers(problem.visual)) {
+          const alreadyInPrompt = new RegExp(`(?<![\\d.])-?${Math.abs(shown)}(?![\\d.])`).test(problem.prompt);
+          const leaks = !alreadyInPrompt && answers.some((answer) => Math.abs(answer - shown) < 1e-6);
+          expect(leaks, `${tier.id} seed ${seed} shows ${shown}`).toBe(false);
+        }
+        const visual = problem.visual;
+        if (visual?.kind === "vectors" && Array.isArray(problem.answer)) {
+          for (const vector of visual.vectors) {
+            const coords = vector.z === undefined ? [vector.x, vector.y] : [vector.x, vector.y, vector.z];
+            const same = coords.length === problem.answer.length && coords.every((value, index) => value === problem.answer[index]);
+            expect(same, `${tier.id} seed ${seed} draws the answer vector`).toBe(false);
+          }
+        }
+      }
+    }
+  });
+
+  it("keeps hidden answers out of visual numbers across seeds", () => {
+    for (const tier of TIERS) {
+      if (tier.id === "arithmetic") continue;
+      for (let seed = 0; seed < 60; seed += 1) {
+        const problem = makeProblem(tier.id, mulberry32(seed + tier.minScore));
+        const answers = answerValues(problem);
+        const numbers: number[] = [];
+        walkNumbers(problem.visual, numbers);
+        for (const shown of numbers) {
+          const leaks = !shownInPrompt(problem.prompt, shown) && answers.some((answer) => Math.abs(answer - shown) < 1e-6);
+          expect(leaks, `${tier.id} seed ${seed} stores ${shown}`).toBe(false);
+        }
+        const visual = problem.visual;
+        if (visual?.kind === "matrix" && visual.vector && Array.isArray(problem.answer)) {
+          const same =
+            visual.vector.length === problem.answer.length &&
+            visual.vector.every((value, index) => value === problem.answer[index]);
+          expect(same, `${tier.id} seed ${seed} draws the answer vector`).toBe(false);
+        }
+        if (visual?.kind === "unit-circle" && visual.rayLabel && visual.degrees !== undefined) {
+          const hiddenDegree = answers.some((answer) => Math.abs(answer - visual.degrees!) < 1e-6);
+          expect(hiddenDegree, `${tier.id} seed ${seed} stores the degree answer`).toBe(false);
+        }
+      }
+    }
+  });
+});
+
+function walkNumbers(value: unknown, out: number[]): void {
+  if (typeof value === "number") {
+    if (Number.isFinite(value)) out.push(value);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) walkNumbers(item, out);
+    return;
+  }
+  if (value && typeof value === "object") {
+    for (const item of Object.values(value as Record<string, unknown>)) walkNumbers(item, out);
+  }
+}
 
 describe("answer checking", () => {
   it("accepts exact and tolerance-equivalent numeric answers", () => {

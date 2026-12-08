@@ -12,6 +12,7 @@ function square(rng: Rng): Problem {
     tolerance: 0,
     formatHint: HINT_INT,
     given: [value],
+    tex: `\\sqrt{${value}}`,
     visual: { kind: "card", lines: [`√${value}`], caption: "square root" },
   });
 }
@@ -26,6 +27,7 @@ function cube(rng: Rng): Problem {
     tolerance: 0,
     formatHint: HINT_INT,
     given: [value],
+    tex: `\\sqrt[3]{${value}}`,
     visual: { kind: "card", lines: [`∛${value}`], caption: "cube root" },
   });
 }
@@ -44,6 +46,7 @@ function power(rng: Rng): Problem {
     tolerance: 0,
     formatHint: HINT_INT,
     given: [base, exp],
+    tex: `${base}^{${exp}}`,
     visual: { kind: "card", lines: [shown], caption: "power" },
   });
 }

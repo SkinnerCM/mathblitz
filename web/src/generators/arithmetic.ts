@@ -25,13 +25,6 @@ const SYMBOL: Record<Op, string> = {
   div: "÷",
 };
 
-const TITLE: Record<Op, string> = {
-  add: "Addition",
-  sub: "Subtraction",
-  mul: "Multiplication",
-  div: "Division",
-};
-
 function isIntIn(value: number | undefined, lo: number, hi: number): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= lo && value <= hi;
 }
@@ -92,7 +85,7 @@ export function makeArithmetic(rng: Rng, options: Partial<ArithmeticOptions> = {
     const { dividend, divisor, quotient } = divideExactly(rng, dividendDigits, divisorDigits);
     return buildProblem({
       tierId: "arithmetic",
-      prompt: `${TITLE.div}\n\n${stacked(dividend, divisor, SYMBOL.div)}`,
+      prompt: stacked(dividend, divisor, SYMBOL.div),
       answer: quotient,
       tolerance: 0,
       formatHint: HINT_INT,
@@ -110,7 +103,7 @@ export function makeArithmetic(rng: Rng, options: Partial<ArithmeticOptions> = {
   const answer = op === "add" ? left + right : op === "sub" ? left - right : left * right;
   return buildProblem({
     tierId: "arithmetic",
-    prompt: `${TITLE[op]}\n\n${stacked(left, right, SYMBOL[op])}`,
+    prompt: stacked(left, right, SYMBOL[op]),
     answer,
     tolerance: 0,
     formatHint: HINT_INT,

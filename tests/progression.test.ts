@@ -9,12 +9,13 @@ import {
 } from "../web/src/state/progression";
 
 describe("progression state", () => {
-  it("defines the ten requested tier thresholds", () => {
+  it("defines the ordered tier thresholds", () => {
     expect(TIERS.map((tier) => tier.minScore)).toEqual([
       0, 400, 800, 1300, 1800,
       2400, 3000, 3700, 4500, 5400,
+      6400, 7500, 8700, 10000,
     ]);
-    expect(TIERS).toHaveLength(10);
+    expect(TIERS).toHaveLength(14);
   });
 
   it("starts at arithmetic with no score or high-water progress", () => {
@@ -48,6 +49,19 @@ describe("progression state", () => {
 
     expect(result.progress).toEqual({ score: 890, highWater: 890 });
     expect(result.unlocked.map((tier) => tier.minScore)).toEqual([800]);
+  });
+
+  it("reports a tier once, on the first crossing, and not after the score drops and climbs back", () => {
+    const first = applyResult({ score: 300, highWater: 300 }, true);
+    expect(first.unlocked.map((tier) => tier.id)).toEqual(["roots"]);
+
+    const dropped = applyResult(first.progress, false);
+    expect(dropped.progress).toEqual({ score: 300, highWater: 400 });
+    expect(dropped.unlocked).toEqual([]);
+
+    const climbed = applyResult(dropped.progress, true);
+    expect(climbed.progress).toEqual({ score: 400, highWater: 400 });
+    expect(climbed.unlocked).toEqual([]);
   });
 
   it("does not mutate its input progress", () => {

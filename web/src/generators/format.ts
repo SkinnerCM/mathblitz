@@ -1,7 +1,8 @@
 import type { Rng } from "../rng";
-import type { Problem, Pt, TierId, VisualSpec } from "../types";
+import type { ChoiceSpec, Problem, Pt, TierId, VisualSpec } from "../types";
 
 export const HINT_INT = "Enter an integer.";
+export const HINT_FRAC = "Enter an integer or a fraction such as 3/4.";
 export const HINT_INTS = "Enter integers separated by a comma, in the order asked.";
 export const HINT_DEC2 =
   "Round to 2 decimal places (within 0.005 is accepted). Fractions such as 1/2 and forms such as sqrt(2)/2 are accepted.";
@@ -89,6 +90,129 @@ export function sample(fn: (x: number) => number, x0: number, x1: number, steps 
   return points;
 }
 
+/** True when the question already spells this value as its own number. */
+export function shownInPrompt(prompt: string, value: number): boolean {
+  if (!Number.isFinite(value)) return false;
+  const magnitude = Math.abs(value);
+  const body = Number.isInteger(magnitude) ? String(Math.trunc(magnitude)) : String(magnitude);
+  return new RegExp(`(?<![\\d.])-?${body.replace(".", "\\.")}(?![\\d.])`).test(prompt);
+}
+
+/** An answer component the prompt does not already show. */
+export function answerHidden(prompt: string, answers: readonly number[], value: number): boolean {
+  return answers.some((answer) => Math.abs(answer - value) < 1e-6) && !shownInPrompt(prompt, value);
+}
+
+export function dropHiddenAnswers<T extends Pt>(
+  points: readonly T[],
+  prompt: string,
+  answers: readonly number[],
+): T[] {
+  return points.filter((point) => !answerHidden(prompt, answers, point.x) && !answerHidden(prompt, answers, point.y));
+}
+
+/** Nudge a drawn coordinate off a hidden answer. The picture stays in the same place. */
+export function hideAnswer(value: number, prompt: string, answers: readonly number[]): number {
+  if (!Number.isFinite(value)) return 0;
+  let next = value;
+  for (let step = 0; step < 6 && answerHidden(prompt, answers, next); step += 1) next += 0.013;
+  return next;
+}
+
+export function curveWithoutAnswers(points: readonly Pt[], prompt: string, answers: readonly number[]): Pt[] {
+  const kept = dropHiddenAnswers(points, prompt, answers);
+  if (kept.length >= 2) return kept;
+  return points.map((point) => {
+    let x = point.x;
+    let y = point.y;
+    for (let step = 0; step < 4 && answerHidden(prompt, answers, x); step += 1) x += 0.013;
+    for (let step = 0; step < 4 && answerHidden(prompt, answers, y); step += 1) y += 0.013;
+    return { x, y };
+  });
+}
+
+const SUPER_FROM = "⁰¹²³⁴⁵⁶⁷⁸⁹⁻";
+const SUPER_TO = "0123456789-";
+const SUB_FROM = "₀₁₂₃₄₅₆₇₈₉₋";
+const SUB_TO = "0123456789-";
+
+function mapRun(run: string, from: string, to: string): string {
+  return [...run].map((ch) => {
+    const index = from.indexOf(ch);
+    return index >= 0 ? (to[index] ?? ch) : ch;
+  }).join("");
+}
+
+/** Turn a stored expression (unicode powers, roots, pi) into LaTeX. */
+export function exprTex(input: string): string {
+  return input
+    .replace(/√(\d+)/g, "\\sqrt{$1}")
+    .replace(/∛(\d+)/g, "\\sqrt[3]{$1}")
+    .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+/g, (run) => `^{${mapRun(run, SUPER_FROM, SUPER_TO)}}`)
+    .replace(/[₀₁₂₃₄₅₆₇₈₉₋]+/g, (run) => `_{${mapRun(run, SUB_FROM, SUB_TO)}}`)
+    .replace(/π/g, "\\pi")
+    .replace(/·/g, "\\cdot")
+    .replace(/×/g, "\\times")
+    .replace(/−/g, "-")
+    .replace(/°/g, "^{\\circ}")
+    .replace(/\b(sin|cos|tan|log)\b/g, "\\$1");
+}
+
+export function bmatrix(rows: readonly (readonly number[])[]): string {
+  const body = rows.map((row) => row.join(" & ")).join(" \\\\ ");
+  return `\\begin{bmatrix}${body}\\end{bmatrix}`;
+}
+
+export function columnTex(values: readonly number[]): string {
+  return bmatrix(values.map((value) => [value]));
+}
+
+export function angleTex(label: string): string {
+  const frac = /^(\d*)π\/(\d+)$/.exec(label);
+  if (frac) {
+    const num = frac[1] ? `${frac[1]}\\pi` : "\\pi";
+    return `\\frac{${num}}{${frac[2]}} = ?^{\\circ}`;
+  }
+  return `${exprTex(label)} = ?^{\\circ}`;
+}
+
+/**
+ * Shared display cleanup for every generator.
+ * Drops a printed exponent of 1, turns a 0 exponent into the coefficient,
+ * drops a 0 coefficient term, writes 1x as x and -1x as -x, and joins double signs.
+ * Leaves \\sum_{n=1}, \\frac{1}{n}, \\int_{0}, x^{10}, and 10x alone.
+ */
+export function cleanTex(tex: string): string {
+  let next = tex;
+  next = next.replace(/\^\{1\}/g, "");
+  next = next.replace(/\^1(?!\d)/g, "");
+  next = next.replace(/(?<![\d.\\])([+\-])?(\d+)([a-zA-Z])\^\{0\}/g, "$1$2");
+  next = next.replace(/(?<![\d.\\])([+\-])?(\d+)([a-zA-Z])\^0(?!\d)/g, "$1$2");
+  next = next.replace(/(?<![\d.\\])([a-zA-Z])\^\{0\}/g, "1");
+  next = next.replace(/(?<![\d.\\])([a-zA-Z])\^0(?!\d)/g, "1");
+  next = next.replace(/[ \t]*[+\-][ \t]*0[a-zA-Z](?:\^\{[^{}]*\}|\^[0-9]+)?/g, "");
+  next = next.replace(/(^|[^0-9.])0[a-zA-Z](?:\^\{[^{}]*\}|\^[0-9]+)?/g, "$1");
+  next = next.replace(/(?<![\d.\\])1(?=[a-zA-Z])/g, "");
+  next = next.replace(/\+[ \t]*-[ \t]*/g, "- ");
+  next = next.replace(/-[ \t]*-[ \t]*/g, "+ ");
+  next = next.replace(/[ \t]*[+\-][ \t]*(?=$|\n|=)/g, "");
+  next = next.replace(/(^|[=(\n])[ \t]*\+[ \t]*/g, "$1");
+  next = next.replace(/[ \t]{2,}/g, " ");
+  next = next.replace(/[ \t]+(?=\n|$)/g, "");
+  return next;
+}
+
+function concealNumbers(value: unknown, prompt: string, answers: readonly number[]): unknown {
+  if (typeof value === "number") return hideAnswer(value, prompt, answers);
+  if (Array.isArray(value)) return value.map((item) => concealNumbers(item, prompt, answers));
+  if (value && typeof value === "object") {
+    const copy: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) copy[key] = concealNumbers(item, prompt, answers);
+    return copy;
+  }
+  return value;
+}
+
 export function buildProblem(input: {
   tierId: TierId;
   prompt: string;
@@ -98,9 +222,19 @@ export function buildProblem(input: {
   accept?: string[];
   visual?: VisualSpec;
   given?: readonly number[];
+  tex?: string;
+  matrix?: number[][];
+  choice?: ChoiceSpec;
 }): Problem {
+  const values = Array.isArray(input.answer) ? input.answer : [input.answer];
+  if (values.some((value) => !Number.isFinite(value))) throw new Error(`non-finite answer for ${input.tierId}`);
+  const prompt = `${cleanTex(input.prompt)}\n\n${input.formatHint}`;
+  const tex = input.tex === undefined ? undefined : cleanTex(input.tex);
+  const visual = input.visual ? (concealNumbers(input.visual, prompt, values) as VisualSpec) : undefined;
   return {
     ...input,
-    prompt: `${input.prompt}\n\n${input.formatHint}`,
+    prompt,
+    tex,
+    visual,
   };
 }

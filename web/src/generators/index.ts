@@ -4,12 +4,16 @@ import { makeAlgebra1 } from "./algebra1";
 import { makeAlgebra2 } from "./algebra2";
 import { makeArithmetic, type ArithmeticOptions } from "./arithmetic";
 import { makeCalculus } from "./calculus";
+import { makeDifferentialEquations } from "./differentialEquations";
 import { makeGeometry } from "./geometry";
 import { makeLinearAlgebra } from "./linearAlgebra";
+import { makeMultivariable } from "./multivariable";
 import { makePreAlgebra } from "./preAlgebra";
 import { makePrecalculus } from "./precalculus";
+import { makeProbability } from "./probability";
 import { makeRoots } from "./roots";
 import { makeTrigonometry } from "./trigonometry";
+import { makeVectorCalculus } from "./vectorCalculus";
 
 export type { ArithmeticOptions, Op } from "./arithmetic";
 export { validateArithmeticOptions, ADD_DIGIT_MAX, MUL_DIGIT_MAX, DIVIDEND_MIN, DIVIDEND_MAX } from "./arithmetic";
@@ -36,6 +40,14 @@ export function makeProblem(tierId: TierId, rng: Rng, options?: Partial<Arithmet
       return makeCalculus(rng);
     case "linear-algebra":
       return makeLinearAlgebra(rng);
+    case "multivariable":
+      return makeMultivariable(rng);
+    case "vector-calculus":
+      return makeVectorCalculus(rng);
+    case "differential-equations":
+      return makeDifferentialEquations(rng);
+    case "probability":
+      return makeProbability(rng);
     default: {
       const unknown: never = tierId;
       throw new Error(`Unknown tier ${String(unknown)}`);
