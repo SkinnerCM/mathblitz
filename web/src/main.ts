@@ -192,7 +192,7 @@ function shownQuestion(problem: Problem): string | null {
   if (visual?.kind === "card" && visual.lines.some((line) => line.includes("?"))) return "";
   if (visual?.kind === "balance" && (visual.caption === "evaluate" || visual.caption === "order of operations")) return "";
   if (visual?.kind === "balance" && visual.caption === "one-step equation") return "x = ?";
-  if (visual?.kind === "balance" && visual.caption === "like terms") return "coefficient of x = ?";
+  if (visual?.caption === "like terms") return "coefficient of x = ?";
   if (visual?.kind === "shape" && visual.shape === "triangle" && (visual.labels.base ?? "").includes("°")) return "";
   if (visual?.kind === "shape" && visual.shape === "right-triangle") {
     const ratio = /^(sin|cos|tan)\(A\)$/.exec(visual.caption ?? "");

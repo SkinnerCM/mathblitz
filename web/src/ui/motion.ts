@@ -1156,9 +1156,46 @@ function drawShape(
       place(poly[1], spec.labels.height ?? "");
       place(poly[2], "?");
     } else {
-      const labelSize = Math.max(26, height * 0.05);
-      tag(ctx, spec.labels.base ?? "", cx, poly[0].y - 28, labelSize);
-      tag(ctx, spec.labels.height ?? "", cx, cy - 8, labelSize);
+      const labelSize = Math.max(26, Math.min(48, height * 0.05));
+      const apex = poly[2];
+      const foot = { x: cx, y: poly[0].y };
+      const halfBase = Math.abs(poly[1].x - poly[0].x) / 2;
+      const alt = Math.abs(apex.y - foot.y);
+      ctx.save();
+      ctx.strokeStyle = GOLD;
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.moveTo(apex.x, apex.y + 3);
+      ctx.lineTo(foot.x, foot.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const mark = Math.max(8, Math.min(16, alt * 0.1, Math.max(8, halfBase * 0.85)));
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(foot.x - mark, foot.y);
+      ctx.lineTo(foot.x - mark, foot.y - mark);
+      ctx.lineTo(foot.x, foot.y - mark);
+      ctx.stroke();
+      ctx.restore();
+      const dimY = foot.y + 14;
+      ctx.save();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(poly[0].x, dimY);
+      ctx.lineTo(poly[1].x, dimY);
+      ctx.moveTo(poly[0].x, foot.y + 5);
+      ctx.lineTo(poly[0].x, dimY + 6);
+      ctx.moveTo(poly[1].x, foot.y + 5);
+      ctx.lineTo(poly[1].x, dimY + 6);
+      ctx.stroke();
+      ctx.restore();
+      tag(ctx, spec.labels.base ?? "", cx, dimY + labelSize * 0.7, labelSize);
+      const beside = Math.max(labelSize * 0.95, halfBase + labelSize * 0.55);
+      const labelX = Math.min(width - labelSize, Math.max(labelSize, foot.x + beside));
+      tag(ctx, spec.labels.height ?? "", labelX, (apex.y + foot.y) / 2, labelSize);
     }
   }
   ctx.restore();
@@ -1453,6 +1490,56 @@ export function mountBreakout(host: HTMLElement, tier: { level: number; title: s
   });
 }
 
+function splitExpression(expr: string): { left: string; op: string; right: string } | null {
+  const match = /^(.+?)\s([+-])\s(.+)$/.exec(expr.trim());
+  if (!match?.[1] || !match[2] || !match[3]) return null;
+  return { left: match[1], op: match[2] === "-" ? "−" : "+", right: match[3] };
+}
+
+/** Two like terms in one expression. No beam and no pans, so it is not an equation. */
+function drawLikeTerms(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  time: number,
+  spec: Extract<VisualSpec, { kind: "card" }>,
+): void {
+  const parts = splitExpression(spec.lines[0] ?? "");
+  if (!parts) return;
+  const still = prefersStill();
+  const gather = still || settled(time) ? 1 : Math.min(1, time / 1.05);
+  const size = Math.max(42, Math.min(68, width * 0.05));
+  const gap = 36 + (1 - gather) * Math.min(width * 0.1, 72);
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = `600 ${Math.round(size)}px ${SANS}`;
+  const leftW = ctx.measureText(parts.left).width;
+  const rightW = ctx.measureText(parts.right).width;
+  ctx.font = `600 ${Math.round(size * 0.72)}px ${SANS}`;
+  const opW = ctx.measureText(parts.op).width;
+  const total = leftW + gap + opW + gap + rightW;
+  const origin = width / 2 - total / 2;
+  const y = height * 0.48;
+  tag(ctx, parts.left, origin + leftW / 2, y, size);
+  ctx.font = `600 ${Math.round(size * 0.72)}px ${SANS}`;
+  ctx.fillStyle = "rgba(232, 238, 246, 0.8)";
+  ctx.fillText(parts.op, origin + leftW + gap + opW / 2, y);
+  tag(ctx, parts.right, origin + leftW + gap + opW + gap + rightW / 2, y, size);
+  const braceY = y + size * 0.72;
+  const leftEdge = origin - 10;
+  const rightEdge = origin + total + 10;
+  const mid = (leftEdge + rightEdge) / 2;
+  ctx.strokeStyle = "rgba(213, 221, 230, 0.55)";
+  ctx.lineWidth = 3;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(leftEdge, braceY);
+  ctx.quadraticCurveTo(mid, braceY + 26, rightEdge, braceY);
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawBalance(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -1465,8 +1552,7 @@ function drawBalance(
   const beam = Math.min(width * 0.34, 560);
   const still = prefersStill();
   const frozen = still || settled(time);
-  const equation = spec.caption !== "like terms";
-  const tilt = equation || still ? 0 : frozen ? 0.05 : Math.sin(time * 1.35) * 0.1;
+  const tilt = 0;
   const end = (side: number): Pt => ({
     x: cx + Math.cos(tilt) * beam * side,
     y: cy + Math.sin(tilt) * beam * side,
@@ -1495,13 +1581,11 @@ function drawBalance(
   ctx.moveTo(left.x, left.y);
   ctx.lineTo(right.x, right.y);
   ctx.stroke();
-  const like = spec.caption === "like terms";
-  const slide = !frozen && like ? Math.sin(time * 0.95) * Math.min(96, beam * 0.2) : 0;
   const drop = frozen ? 1 : Math.min(1, time / 0.6);
   const pan = (at: Pt, text: string, side: number) => {
     const sway = frozen ? 0 : Math.sin(time * 2.15 + side) * 12;
     const hang = (108 + sway) * (0.2 + 0.8 * drop);
-    const x = at.x + side * slide;
+    const x = at.x;
     const y = at.y + hang;
     ctx.strokeStyle = INK;
     ctx.lineWidth = 3;
@@ -2045,6 +2129,12 @@ const GRAPH_TIERS = new Set([
 ]);
 
 export function mountTierScene(host: HTMLElement, spec: VisualSpec, tier: string): boolean {
+  if (spec.kind === "card" && spec.caption === "like terms") {
+    const expr = spec.lines[0]?.trim();
+    if (expr) host.setAttribute("aria-label", `Combine like terms: ${expr}`);
+    live(host, "live-canvas", (ctx, width, height, time) => drawLikeTerms(ctx, width, height, time, spec));
+    return true;
+  }
   if (spec.kind === "card" && tier !== "roots" && tier !== "arithmetic" && tier !== "") {
     if (spec.lines.some((line) => line.includes("?"))) return false;
     live(host, "live-canvas", (ctx, width, height, time) => drawCardScene(ctx, width, height, time, spec));
