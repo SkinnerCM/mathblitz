@@ -1,3 +1,6 @@
+import { TIERS } from "../state/progression";
+import type { TierId } from "../types";
+
 export interface PaceSnapshot {
   energy: number;
   awake: boolean;
@@ -5,6 +8,26 @@ export interface PaceSnapshot {
   tempo: number;
   /** The circles and the music have begun their fade. */
   bloom: boolean;
+}
+
+/** What the player is solving. Digit count matters as much as the topic. */
+export interface PaceLoad {
+  tierId: TierId;
+  op?: "add" | "sub" | "mul" | "div";
+  digits?: number;
+  dividendDigits?: number;
+  divisorDigits?: number;
+}
+
+export interface PaceWindow {
+  /** A fluent answer at this gap is full tempo. */
+  fastMs: number;
+  /** A gap this long is a stop. */
+  slowMs: number;
+  /** Correct answers inside this gap keep a quick run alive. */
+  quickMs: number;
+  /** Thinking shorter than this does not drain the tempo. */
+  idleMs: number;
 }
 
 let stamps: number[] = [];
@@ -15,6 +38,8 @@ let tempoTarget = 0;
 let solved = 0;
 let bloom = false;
 let lastTick = 0;
+let activeLevel = 1;
+let load: PaceLoad | null = null;
 
 export function resetPace(): void {
   stamps = [];
@@ -25,12 +50,86 @@ export function resetPace(): void {
   solved = 0;
   bloom = false;
   lastTick = 0;
+  activeLevel = 1;
+  load = null;
 }
 
-/** Later topics get more time before an answer counts as slow. */
-export function quickWindowMs(level: number): number {
+/** Remember the problem on screen so a hard one can be fluent without being fast. */
+export function setPaceLoad(next: PaceLoad): void {
+  load = next;
+}
+
+function clampDigits(value: number | undefined, lo: number, hi: number): number {
+  const digits = Math.round(value ?? lo);
+  if (digits < lo) return lo;
+  if (digits > hi) return hi;
+  return digits;
+}
+
+/**
+ * Clock time for a fluent answer.
+ * One-digit addition is the quick reference. Two-digit work, and especially
+ * multiplication, gets more time. Roots stay quick because the answers are short.
+ */
+export function fastGapMs(next: PaceLoad): number {
+  if (next.tierId === "arithmetic") {
+    const op = next.op ?? "add";
+    if (op === "div") {
+      const dividend = clampDigits(next.dividendDigits, 2, 8);
+      const divisor = clampDigits(next.divisorDigits, 1, dividend);
+      return 1000 + (dividend - 2) * 850 + (divisor - 1) * 700;
+    }
+    const digits = clampDigits(next.digits, 1, op === "mul" ? 7 : 8);
+    if (op === "mul") return 850 + (digits - 1) * 1500;
+    return 700 + (digits - 1) * 950;
+  }
+  const byTier: Record<Exclude<TierId, "arithmetic">, number> = {
+    roots: 1050,
+    "pre-algebra": 2300,
+    "algebra-1": 3400,
+    "algebra-2": 4600,
+    geometry: 4200,
+    trigonometry: 3200,
+    precalculus: 5400,
+    calculus: 7000,
+    "linear-algebra": 8200,
+    multivariable: 9400,
+    "vector-calculus": 10200,
+    "differential-equations": 10200,
+    probability: 11400,
+  };
+  return byTier[next.tierId];
+}
+
+/**
+ * One-digit addition keeps the original shape. Harder problems stretch it by the
+ * same ratio, and the whole bar sits a little lower so a fast streak can reach the top.
+ */
+export function paceWindow(next: PaceLoad): PaceWindow {
+  const fastMs = fastGapMs(next) * 1.45;
+  const span = fastMs * (4025 / 700);
+  return {
+    fastMs,
+    slowMs: fastMs + span,
+    quickMs: Math.max(3500, fastMs * 2.5),
+    idleMs: Math.max(1200, fastMs * 1.5),
+  };
+}
+
+function loadFromLevel(level: number): PaceLoad {
   const step = Math.min(14, Math.max(1, Math.round(level)));
-  return 3500 + (step - 1) * 550;
+  const tier = TIERS.find((item) => item.level === step);
+  if (!tier || tier.id === "arithmetic") return { tierId: "arithmetic", op: "add", digits: 1 };
+  return { tierId: tier.id };
+}
+
+function currentWindow(level = activeLevel): PaceWindow {
+  return paceWindow(load ?? loadFromLevel(level));
+}
+
+/** Later topics, and harder arithmetic, get more time before an answer counts as slow. */
+export function quickWindowMs(level: number): number {
+  return paceWindow(loadFromLevel(level)).quickMs;
 }
 
 function clamp(value: number): number {
@@ -47,21 +146,20 @@ function snapshot(): PaceSnapshot {
 function easeTempo(dt: number): void {
   if (dt <= 0) return;
   const rising = tempoTarget > tempo;
-  const tau = rising ? 7.5 : 2.4;
+  const tau = rising ? 5.5 : 2.4;
   const blend = 1 - Math.exp(-dt / tau);
   tempo = clamp(tempo + (tempoTarget - tempo) * blend);
 }
 
-/** Map one gap onto a musical tempo. A one-second answer is fast. A full window is slow. */
-function gapTempo(gap: number, level: number): number {
-  const span = quickWindowMs(level) * 1.15;
-  return clamp(1 - (gap - 700) / span);
+/** Map one gap onto a musical tempo for this problem. Fluent is 1. A long stall is 0. */
+export function paceTempo(gap: number, next: PaceLoad): number {
+  const window = paceWindow(next);
+  return clamp(1 - (gap - window.fastMs) / (window.slowMs - window.fastMs));
 }
 
 /** How many of the latest correct answers arrived inside the quick window. */
-function quickRun(level: number): number {
+function quickRun(windowMs: number): number {
   if (stamps.length === 0) return 0;
-  const windowMs = quickWindowMs(level);
   let run = 1;
   for (let index = stamps.length - 1; index > 0; index -= 1) {
     const gap = stamps[index] - stamps[index - 1];
@@ -72,6 +170,8 @@ function quickRun(level: number): number {
 }
 
 export function noteAnswer(correct: boolean, level: number, now: number): PaceSnapshot {
+  activeLevel = level;
+  const window = currentWindow(level);
   const dt = lastTick === 0 ? 0 : Math.min(0.5, (now - lastTick) / 1000);
   if (correct) {
     const prev = stamps.length > 0 ? stamps[stamps.length - 1] : undefined;
@@ -80,11 +180,11 @@ export function noteAnswer(correct: boolean, level: number, now: number): PaceSn
     if (solved >= 2) bloom = true;
     if (stamps.length > 6) stamps.shift();
     if (prev !== undefined) {
-      const speed = clamp(1 - (now - prev) / (quickWindowMs(level) * 1.5));
+      const speed = clamp(1 - (now - prev) / (window.quickMs * 1.5));
       energy = clamp(energy * 0.62 + speed * 0.5 + 0.08);
-      tempoTarget = gapTempo(now - prev, level);
+      tempoTarget = paceTempo(now - prev, load ?? loadFromLevel(level));
     }
-    if (!awake && quickRun(level) >= 3) awake = true;
+    if (!awake && quickRun(window.quickMs) >= 3) awake = true;
   } else {
     energy = clamp(energy - 0.22);
     tempoTarget = clamp(tempoTarget - 0.35);
@@ -99,12 +199,13 @@ export function noteAnswer(correct: boolean, level: number, now: number): PaceSn
 export function tickPace(now: number): PaceSnapshot {
   const last = stamps.length > 0 ? stamps[stamps.length - 1] : undefined;
   const dt = lastTick === 0 ? 0 : Math.min(0.5, (now - lastTick) / 1000);
+  const window = currentWindow();
   lastTick = now;
-  if (last !== undefined && now - last > 1200) {
+  if (last !== undefined && now - last > window.idleMs) {
     tempoTarget = clamp(tempoTarget - dt * 0.24);
   }
   easeTempo(dt);
-  if (last !== undefined && now - last > quickWindowMs(1) + 2500) {
+  if (last !== undefined && now - last > Math.max(6000, window.fastMs * 3)) {
     energy = clamp(energy - dt * 0.07);
   }
   return snapshot();
