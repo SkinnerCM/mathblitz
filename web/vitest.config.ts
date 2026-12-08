@@ -9,6 +9,11 @@ const repoRoot = path.resolve(webDir, "..");
 // so its root can be the repo, where tests/ lives next to web/.
 export default defineConfig({
   root: repoRoot,
+  resolve: {
+    alias: {
+      katex: path.join(webDir, "node_modules/katex"),
+    },
+  },
   server: {
     fs: { allow: [repoRoot, webDir] },
   },

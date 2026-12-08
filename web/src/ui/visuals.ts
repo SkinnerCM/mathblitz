@@ -1,4 +1,7 @@
 import type { LabeledPt, Pt, VisualSpec } from "../types";
+import { bmatrix, columnTex, exprTex } from "../generators/format";
+import { curveY, mountTierScene, rayDegrees, stopGraphics } from "./motion";
+import { mountMath } from "./tex";
 
 const NS = "http://www.w3.org/2000/svg";
 
@@ -116,15 +119,16 @@ function drawPlot(points: readonly Pt[], marks: readonly LabeledPt[] = []): SVGS
   return svg;
 }
 
-function drawTangent(curve: readonly Pt[], tangent: readonly Pt[], at: Pt): SVGSVGElement {
+function drawTangent(curve: readonly Pt[], tangent: readonly Pt[], at: { x: number; y?: number }): SVGSVGElement {
+  const tipAt = { x: at.x, y: at.y ?? curveY(curve, at.x) ?? 0 };
   const { svg, g } = frame();
-  const scale = makeScale([...curve, ...tangent, at]);
+  const scale = makeScale([...curve, ...tangent, tipAt]);
   drawAxes(g, scale);
   const curveLine = polyline(curve, scale, "curve");
   const tangentLine = polyline(tangent, scale, "tangent");
   if (curveLine) g.append(curveLine);
   if (tangentLine) g.append(tangentLine);
-  const tip = scale.map(at);
+  const tip = scale.map(tipAt);
   g.append(svgEl("circle", { cx: String(tip.x), cy: String(tip.y), r: "4.5", class: "mark" }));
   return svg;
 }
@@ -165,7 +169,8 @@ function drawShape(shape: "rectangle" | "triangle" | "circle" | "right-triangle"
   return svg;
 }
 
-function drawUnitCircle(degrees: number): SVGSVGElement {
+function drawUnitCircle(degrees: number | undefined, rayLabel?: string): SVGSVGElement {
+  const aim = rayDegrees(rayLabel, degrees);
   const { svg, g } = frame();
   const cx = 180;
   const cy = 112;
@@ -173,12 +178,11 @@ function drawUnitCircle(degrees: number): SVGSVGElement {
   g.append(svgEl("line", { x1: "36", y1: String(cy), x2: "324", y2: String(cy), class: "axis" }));
   g.append(svgEl("line", { x1: String(cx), y1: "22", x2: String(cx), y2: "202", class: "axis" }));
   g.append(svgEl("circle", { cx: String(cx), cy: String(cy), r: String(radius), class: "curve" }));
-  const radians = (degrees * Math.PI) / 180;
+  const radians = (aim * Math.PI) / 180;
   const x = cx + radius * Math.cos(radians);
   const y = cy - radius * Math.sin(radians);
   g.append(svgEl("line", { x1: String(cx), y1: String(cy), x2: String(x), y2: String(y), class: "tangent" }));
   g.append(svgEl("circle", { cx: String(x), cy: String(y), r: "4.5", class: "mark" }));
-  addText(g, String(x + (x >= cx ? 18 : -18)), String(y - 12), `${degrees}°`);
   return svg;
 }
 
@@ -205,54 +209,62 @@ function drawVectors(vectors: readonly { x: number; y: number; label: string }[]
   return svg;
 }
 
-function drawCard(lines: readonly string[]): HTMLElement {
+function drawCard(lines: readonly string[], tier: string): HTMLElement {
   const card = document.createElement("div");
   card.className = "expr-card";
+  card.setAttribute("role", "group");
+  card.setAttribute("aria-label", lines.join(", "));
+  if (tier === "roots" || lines.some((line) => line.includes("?"))) card.classList.add("roots");
+  if (tier === "pre-algebra") card.classList.add("balance");
+  if (tier === "algebra-2" || tier === "precalculus" || tier === "linear-algebra") card.classList.add("glow-card");
   for (const line of lines) {
-    const row = document.createElement("p");
-    row.textContent = line;
+    const row = document.createElement("div");
+    row.className = "math";
+    if (line.startsWith("f(x)")) row.classList.add("fn-f");
+    else if (line.startsWith("g(x)")) row.classList.add("fn-g");
     card.append(row);
+    mountMath(row, exprTex(line));
   }
   return card;
+}
+
+function formulaHost(latex: string): HTMLElement {
+  const host = document.createElement("div");
+  host.className = "math";
+  mountMath(host, latex);
+  return host;
+}
+
+function drawVectorReadout(
+  vectors: readonly { x: number; y: number; z?: number; label: string }[],
+  join = "·",
+): HTMLElement {
+  const wrap = document.createElement("div");
+  wrap.className = "matrix-wrap";
+  wrap.setAttribute("role", "group");
+  const op = join === "·" ? "\\cdot" : join === "×" ? "\\times" : "+";
+  const parts = vectors.map((vector) =>
+    columnTex(vector.z === undefined ? [vector.x, vector.y] : [vector.x, vector.y, vector.z]),
+  );
+  wrap.append(formulaHost(`${parts.join(` ${op} `)} = ?`));
+  return wrap;
 }
 
 function drawMatrix(matrix: readonly (readonly number[])[], vector?: readonly number[]): HTMLElement {
   const wrap = document.createElement("div");
   wrap.className = "matrix-wrap";
-  const table = document.createElement("table");
-  table.className = "matrix";
-  for (const row of matrix) {
-    const tr = document.createElement("tr");
-    for (const cell of row) {
-      const td = document.createElement("td");
-      td.textContent = String(cell);
-      tr.append(td);
-    }
-    table.append(tr);
-  }
-  wrap.append(table);
-  if (vector) {
-    const times = document.createElement("span");
-    times.className = "matrix-op";
-    times.textContent = "×";
-    const column = document.createElement("table");
-    column.className = "matrix";
-    for (const cell of vector) {
-      const tr = document.createElement("tr");
-      const td = document.createElement("td");
-      td.textContent = String(cell);
-      tr.append(td);
-      column.append(tr);
-    }
-    wrap.append(times, column);
-  }
+  wrap.setAttribute("role", "group");
+  const formula = vector
+    ? `${bmatrix(matrix)} ${columnTex(vector)} = ?`
+    : `\\det ${bmatrix(matrix)} = ?`;
+  wrap.append(formulaHost(formula));
   return wrap;
 }
 
-function draw(spec: VisualSpec): HTMLElement | SVGElement {
+function draw(spec: VisualSpec, tier = ""): HTMLElement | SVGElement {
   switch (spec.kind) {
     case "card":
-      return drawCard(spec.lines);
+      return drawCard(spec.lines, tier);
     case "plot":
       return drawPlot(spec.points, spec.marks ?? []);
     case "tangent":
@@ -262,11 +274,21 @@ function draw(spec: VisualSpec): HTMLElement | SVGElement {
     case "shape":
       return drawShape(spec.shape, spec.labels);
     case "unit-circle":
-      return drawUnitCircle(spec.degrees);
+      return drawUnitCircle(spec.degrees, spec.rayLabel);
     case "matrix":
       return drawMatrix(spec.matrix, spec.vector);
     case "vectors":
       return drawVectors(spec.vectors);
+    case "balance":
+      return drawCard([spec.left, spec.right], tier);
+    case "powers":
+      return drawCard([`${spec.base}^${spec.left}`, `${spec.base}^${spec.right}`], tier);
+    case "levels":
+    case "field":
+    case "slope-field":
+    case "bars":
+    case "surface":
+      return document.createElement("div");
     default: {
       const unknown: never = spec;
       throw new Error(`Unknown visual ${String(unknown)}`);
@@ -274,22 +296,38 @@ function draw(spec: VisualSpec): HTMLElement | SVGElement {
   }
 }
 
+let space: { dispose: () => void } | null = null;
+
 export function renderVisual(host: HTMLElement, spec: VisualSpec | undefined): void {
+  stopGraphics();
+  space?.dispose();
+  space = null;
   host.replaceChildren();
   if (!spec) {
+    delete host.dataset.tier;
     host.hidden = true;
     return;
   }
   host.hidden = false;
-  const graphic = draw(spec);
-  if (spec.caption) {
-    const figure = document.createElement("figure");
-    figure.className = "figure";
-    const caption = document.createElement("figcaption");
-    caption.textContent = spec.caption;
-    figure.append(graphic, caption);
-    host.append(figure);
+  const tier = host.dataset.tier ?? "";
+  if (spec.kind === "matrix" || spec.kind === "vectors") {
+    const stack = document.createElement("div");
+    stack.className = "space-stack";
+    const mount = document.createElement("div");
+    mount.className = "space";
+    const readout = document.createElement("div");
+    readout.className = "space-readout";
+    if (spec.kind === "matrix") readout.append(drawMatrix(spec.matrix, spec.vector));
+    if (spec.kind === "vectors") readout.append(drawVectorReadout(spec.vectors, spec.join ?? "·"));
+    stack.append(mount, readout);
+    host.append(stack);
+    const captured = spec;
+    void import("./space").then((mod) => {
+      if (!mount.isConnected) return;
+      space = mod.mountSpace(mount, captured);
+    });
     return;
   }
-  host.append(graphic);
+  if (mountTierScene(host, spec, tier)) return;
+  host.append(draw(spec, tier));
 }

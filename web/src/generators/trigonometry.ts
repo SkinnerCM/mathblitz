@@ -41,6 +41,7 @@ function special(rng: Rng): Problem {
     formatHint: HINT_DEC2,
     accept: row.accept,
     given: [degrees],
+    tex: `\\${fn}(${degrees}^{\\circ}) = ?`,
     visual: { kind: "unit-circle", degrees, caption: `${fn}(${degrees}°)` },
   });
 }
@@ -57,6 +58,7 @@ function ratio(rng: Rng): Problem {
     formatHint: HINT_DEC2,
     accept: [`${numerator}/${hypotenuse}`],
     given: [opposite, adjacent, hypotenuse],
+    tex: `\\${fn}(A) = ?`,
     visual: {
       kind: "shape",
       shape: "right-triangle",

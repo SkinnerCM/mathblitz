@@ -1,6 +1,6 @@
 import type { Rng } from "../rng";
 import type { Problem } from "../types";
-import { HINT_INT, buildProblem, linearExpr, nonzero, term } from "./format";
+import { HINT_INT, buildProblem, exprTex, linearExpr, nonzero, term } from "./format";
 
 function evaluate(rng: Rng): Problem {
   const slope = nonzero(rng, -9, 9);
@@ -14,7 +14,8 @@ function evaluate(rng: Rng): Problem {
     tolerance: 0,
     formatHint: HINT_INT,
     given: [slope, intercept, x],
-    visual: { kind: "card", lines: [`x = ${x}`, expr], caption: "evaluate" },
+    tex: `${exprTex(`x = ${x}`)}\n${exprTex(expr)}`,
+    visual: { kind: "balance", left: `x = ${x}`, right: expr, caption: "evaluate" },
   });
 }
 
@@ -29,7 +30,8 @@ function combine(rng: Rng): Problem {
     tolerance: 0,
     formatHint: HINT_INT,
     given: [left, right],
-    visual: { kind: "card", lines: [expr], caption: "like terms" },
+    tex: "\\text{coefficient of } x = ?",
+    visual: { kind: "balance", left: term(left), right: term(right), caption: "like terms" },
   });
 }
 
@@ -44,7 +46,8 @@ function oneStepAdd(rng: Rng): Problem {
     tolerance: 0,
     formatHint: HINT_INT,
     given: [intercept, x + intercept],
-    visual: { kind: "card", lines: [`${expr} = ${x + intercept}`], caption: "one-step equation" },
+    tex: "x = ?",
+    visual: { kind: "balance", left: expr, right: String(x + intercept), caption: "one-step equation" },
   });
 }
 
@@ -59,7 +62,8 @@ function oneStepMul(rng: Rng): Problem {
     tolerance: 0,
     formatHint: HINT_INT,
     given: [slope, product],
-    visual: { kind: "card", lines: [`${term(slope)} = ${product}`], caption: "one-step equation" },
+    tex: "x = ?",
+    visual: { kind: "balance", left: term(slope), right: String(product), caption: "one-step equation" },
   });
 }
 
@@ -77,7 +81,8 @@ function orderOfOps(rng: Rng): Problem {
     tolerance: 0,
     formatHint: "Use the standard order of operations. Enter an integer.",
     given: [a, b, c],
-    visual: { kind: "card", lines: [expr], caption: "order of operations" },
+    tex: exprTex(expr),
+    visual: { kind: "balance", left: expr, right: "?", caption: "order of operations" },
   });
 }
 

@@ -2,6 +2,13 @@ import { freshProgress, type Progress } from "./progression";
 
 const KEY = "mathblitz.v1";
 
+let persistProgress = true;
+
+/** Keep the stored score. Later saves in this tab do not replace it. */
+export function keepSavedProgress(): void {
+  persistProgress = false;
+}
+
 export function loadProgress(): Progress {
   try {
     if (typeof localStorage === "undefined") return freshProgress();
@@ -19,6 +26,7 @@ export function loadProgress(): Progress {
 }
 
 export function saveProgress(progress: Progress): void {
+  if (!persistProgress) return;
   try {
     if (typeof localStorage === "undefined") return;
     localStorage.setItem(KEY, JSON.stringify({ score: progress.score, highWater: progress.highWater }));
@@ -28,6 +36,7 @@ export function saveProgress(progress: Progress): void {
 }
 
 export function clearProgress(): Progress {
+  if (!persistProgress) return freshProgress();
   try {
     if (typeof localStorage !== "undefined") localStorage.removeItem(KEY);
   } catch {

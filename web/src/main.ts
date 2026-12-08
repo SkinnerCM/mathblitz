@@ -1,6 +1,6 @@
 import "./style.css";
 import { WELCOME_ART } from "./art";
-import { gradeAnswer } from "./check";
+import { gradeAnswer, gradeMatrix, parseShape } from "./check";
 import {
   ADD_DIGIT_MAX,
   DIVIDEND_MAX,
@@ -11,13 +11,19 @@ import {
   type Op,
 } from "./generators";
 import { mulberry32, type Rng } from "./rng";
-import { applyResult, highestUnlocked, TIERS, type Progress } from "./state/progression";
-import { clearProgress, loadProgress, saveProgress } from "./state/storage";
+import { applyResult, freshProgress, highestUnlocked, TIERS, type Progress, type Tier } from "./state/progression";
+import { clearProgress, keepSavedProgress, loadProgress, saveProgress } from "./state/storage";
 import type { Problem, TierId } from "./types";
+import { playConfirmTone, playUnlockChime, toggleMute } from "./ui/chime";
+import { syncAmbient } from "./ui/motion";
+import { loadKatex, mountMath } from "./ui/tex";
 import { renderVisual } from "./ui/visuals";
 
 const rng: Rng = createRng();
 let progress: Progress = loadProgress();
+let testMode = false;
+const FIRST_SECRET_SCORE = TIERS[1].minScore;
+const FULL_UNLOCK_SCORE = TIERS[TIERS.length - 1].minScore;
 
 const scroll = must<HTMLElement>("#scroll");
 const stage = must<HTMLElement>("#stage");
@@ -25,6 +31,8 @@ const status = must<HTMLElement>("#status");
 const tierLabel = must<HTMLElement>("#tier-label");
 const form = must<HTMLFormElement>("#composer");
 const input = must<HTMLInputElement>("#cmd");
+const shapeAsk = must<HTMLElement>("#shape-ask");
+const answerGrid = must<HTMLElement>("#answer-grid");
 const choicesHost = must<HTMLElement>("#choices");
 
 interface PlayContext {
@@ -40,10 +48,22 @@ type Phase =
   | { type: "ask-divisor"; dividendDigits: number }
   | { type: "answer"; problem: Problem; ctx: PlayContext }
   | { type: "feedback"; problem: Problem; ctx: PlayContext; correct: boolean }
+  | { type: "secret"; tier: Tier; ctx: PlayContext }
   | { type: "confirm-reset" }
   | { type: "bye" };
 
 let phase: Phase = { type: "welcome" };
+let hudText = "";
+let glowLock = false;
+let glowTimer = 0;
+type MatrixStep = { kind: "shape" } | { kind: "grid"; rows: number; cols: number };
+let matrixStep: MatrixStep | null = null;
+
+function clearGlow(): void {
+  glowLock = false;
+  window.clearTimeout(glowTimer);
+  document.body.classList.remove("is-right", "is-wrong");
+}
 
 function must<T extends Element>(selector: string): T {
   const node = document.querySelector(selector);
@@ -59,22 +79,213 @@ function createRng(): Rng {
   return mulberry32(Math.floor(Math.random() * 0x7fffffff));
 }
 
-function say(text: string): void {
-  const pre = document.createElement("pre");
-  pre.className = "log";
-  pre.textContent = text;
-  scroll.append(pre);
-  scroll.scrollTop = scroll.scrollHeight;
+/** Wrap a bare negative that sits on the right of a minus, so `1 − -2` reads `1 − (-2)`. */
+function polishMath(text: string): string {
+  return text.replace(/([−-])\s+-(\d+(?:\.\d+)?)/g, "$1 (-$2)");
 }
 
-function sayArt(text: string): void {
-  const wrap = document.createElement("div");
-  wrap.className = "banner";
+function appendMathLine(parent: HTMLElement, line: string): void {
+  let node: HTMLElement = parent;
+  if (line.startsWith("f(x) =")) {
+    const span = document.createElement("span");
+    span.className = "fn-f";
+    parent.append(span);
+    node = span;
+  } else if (line.startsWith("g(x) =")) {
+    const span = document.createElement("span");
+    span.className = "fn-g";
+    parent.append(span);
+    node = span;
+  }
+  const parts = line.split("^?");
+  parts.forEach((part, index) => {
+    node.append(document.createTextNode(part));
+    if (index < parts.length - 1) {
+      const sup = document.createElement("sup");
+      sup.textContent = "?";
+      node.append(sup);
+    }
+  });
+}
+
+function showFrame(text: string, mode: "welcome" | "prompt" = "prompt"): void {
+  scroll.dataset.mode = mode;
+  scroll.replaceChildren();
+  const body = text.replace(/^\n+/, "");
+  if (mode === "welcome") {
+    const banner = document.createElement("div");
+    banner.className = "banner";
+    const pre = document.createElement("pre");
+    pre.textContent = body;
+    banner.append(pre);
+    scroll.append(banner);
+    return;
+  }
   const pre = document.createElement("pre");
-  pre.textContent = text;
-  wrap.append(pre);
-  scroll.append(wrap);
-  scroll.scrollTop = scroll.scrollHeight;
+  pre.className = "log";
+  const lines = body.split("\n");
+  lines.forEach((line, index) => {
+    if (index > 0) pre.append(document.createTextNode("\n"));
+    appendMathLine(pre, line);
+  });
+  scroll.append(pre);
+}
+
+function setPresentation(mode: TierId | "breakout" | null): void {
+  if (!mode || mode === "arithmetic") {
+    document.body.classList.remove("is-centered");
+    delete document.body.dataset.play;
+    closeMatrixEntry();
+    return;
+  }
+  document.body.classList.add("is-centered");
+  document.body.dataset.play = mode;
+  void loadKatex();
+}
+
+function presentPrompt(problem: Problem, withHint: boolean): string {
+  let text = problem.prompt;
+  if (problem.tierId === "linear-algebra") {
+    text = text
+      .split("\n")
+      .filter((line) => !/^\|.*\|$/.test(line.trim()))
+      .join("\n")
+      .replace(/by the vector\s*<[^>\n]+>/g, "by this vector")
+      .replace(/dot product of\s*<[^>\n]+>\s*and\s*<[^>\n]+>/g, "dot product of these vectors")
+      .replace(/Add the vectors\s*<[^>\n]+>\s*and\s*<[^>\n]+>/g, "Add these vectors")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
+  const hint = problem.formatHint.trim();
+  if (hint) {
+    const trimmed = text.trimEnd();
+    text = trimmed.endsWith(hint) ? trimmed.slice(0, -hint.length).trimEnd() : trimmed;
+    const first = text.indexOf(hint);
+    const last = text.lastIndexOf(hint);
+    if (first >= 0 && last > first) text = text.slice(0, last).trimEnd();
+  }
+  const showHint = withHint && problem.tierId !== "arithmetic";
+  if (showHint && hint) text = `${text}\n\n${hint}`;
+  return text;
+}
+
+function subscript(raw: string): string {
+  return raw.replace("-", "₋").replace(/\d/g, (digit) => "₀₁₂₃₄₅₆₇₈₉"[Number(digit)] ?? digit);
+}
+
+function superscript(raw: string): string {
+  return raw.replace("-", "⁻").replace(/\d/g, (digit) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[Number(digit)] ?? digit);
+}
+
+/** A short line to show instead of the stored prompt. Empty means the figure is the question. */
+function barePrompt(problem: Problem): string {
+  const hint = problem.formatHint.trim();
+  let text = problem.prompt.trim();
+  if (hint && text.endsWith(hint)) text = text.slice(0, -hint.length).trim();
+  return text;
+}
+
+function shownQuestion(problem: Problem): string | null {
+  const visual = problem.visual;
+  const prompt = barePrompt(problem);
+  if (problem.tierId === "roots" && visual?.kind === "card") return "";
+  if (visual?.kind === "card" && visual.lines.some((line) => line.includes("?"))) return "";
+  if (visual?.kind === "balance" && (visual.caption === "evaluate" || visual.caption === "order of operations")) return "";
+  if (visual?.kind === "balance" && visual.caption === "one-step equation") return "x = ?";
+  if (visual?.kind === "balance" && visual.caption === "like terms") return "coefficient of x = ?";
+  if (visual?.kind === "shape" && visual.shape === "triangle" && (visual.labels.base ?? "").includes("°")) return "";
+  if (visual?.kind === "shape" && visual.shape === "right-triangle") {
+    const ratio = /^(sin|cos|tan)\(A\)$/.exec(visual.caption ?? "");
+    if (ratio?.[1]) return `${ratio[1]}(A) = ?`;
+    return "";
+  }
+  if (visual?.kind === "shape" && (visual.caption === "area" || visual.caption === "triangle area")) return "A = ?";
+  if (visual?.kind === "shape" && visual.caption === "perimeter") return "P = ?";
+  if (visual?.kind === "shape" && visual.caption === "circumference") return "C = ?";
+  if (visual?.kind === "matrix" || visual?.kind === "vectors") return "";
+  if (visual?.kind === "unit-circle" && visual.rayLabel) return `${visual.rayLabel} = ?°`;
+  if (visual?.kind === "plane" && visual.caption === "two points") return "slope = ?";
+  const trig = /What is (sin|cos|tan)\(A\)\?$/.exec(prompt);
+  if (trig?.[1]) return `${trig[1]}(A) = ?`;
+  const special = /^What is (sin|cos|tan)\((\d+)°\)\?$/.exec(prompt);
+  if (special?.[1] && special[2]) return `${special[1]}(${special[2]}°) = ?`;
+  const rate = /^For f\(x\) = (.+), what is the average rate of change from x = (-?\d+) to x = (-?\d+)\?$/.exec(prompt);
+  if (rate?.[1] && rate[2] && rate[3]) {
+    return polishMath(
+      `f(x) = ${rate[1]}\n[f(${rate[3]}) − f(${rate[2]})] / (${rate[3]} − ${rate[2]}) = ?`,
+    );
+  }
+  const integral = /^Evaluate the definite integral from (-?\d+) to (-?\d+) of (.+) dx\.$/.exec(prompt);
+  if (integral?.[1] && integral[2] && integral[3]) {
+    return `∫${subscript(integral[1])}${superscript(integral[2])} ${integral[3]} dx = ?`;
+  }
+  const exponent = /^(.+) = (\d+) raised to what exponent\?$/.exec(prompt);
+  if (exponent?.[1] && exponent[2]) return `${exponent[1]} = ${exponent[2]}^?`;
+  const arithmetic = /^An arithmetic sequence starts at (-?\d+) and has common difference (-?\d+)\. What is term (\d+)\?$/.exec(prompt);
+  if (arithmetic?.[1] && arithmetic[2] && arithmetic[3]) {
+    return `a₁ = ${arithmetic[1]}\nd = ${arithmetic[2]}\na${subscript(arithmetic[3])} = ?`;
+  }
+  const geometric = /^A geometric sequence starts at (-?\d+) with common ratio (-?\d+)\. What is term (\d+)\?$/.exec(prompt);
+  if (geometric?.[1] && geometric[2] && geometric[3]) {
+    return `a₁ = ${geometric[1]}\nr = ${geometric[2]}\na${subscript(geometric[3])} = ?`;
+  }
+  const composition = /^f\(x\) = (.+) and g\(x\) = (.+)\. What is f\(g\((-?\d+)\)\)\?$/.exec(prompt);
+  if (composition?.[1] && composition[2] && composition[3]) {
+    return `f(x) = ${composition[1]}\ng(x) = ${composition[2]}\nf(g(${composition[3]})) = ?`;
+  }
+  const derivative = /^Let f\(x\) = (.+)\. What is f'\((-?\d+)\)\?$/.exec(prompt);
+  if (derivative?.[1] && derivative[2]) return `f(x) = ${derivative[1]}\nf'(${derivative[2]}) = ?`;
+  const limit = /^Compute the limit as x approaches (-?\d+) of \((.+)\) \/ \((.+)\)\.$/.exec(prompt);
+  if (limit?.[1] && limit[2] && limit[3]) return `lim (x→${limit[1]}) (${limit[2]}) / (${limit[3]}) = ?`;
+  const bothRoots = /^Solve (.+) = 0\. Give both roots, smaller first\.$/.exec(prompt);
+  if (bothRoots?.[1]) return `${bothRoots[1]} = 0`;
+  const rootSum = /^For (.+) = 0, what is the sum of the roots\?$/.exec(prompt);
+  if (rootSum?.[1]) return `${rootSum[1]} = 0\nsum of roots = ?`;
+  const rootProduct = /^For (.+) = 0, what is the product of the roots\?$/.exec(prompt);
+  if (rootProduct?.[1]) return `${rootProduct[1]} = 0\nproduct of roots = ?`;
+  const largerRoot = /^For (.+) = 0, what is the larger root\?$/.exec(prompt);
+  if (largerRoot?.[1]) return `${largerRoot[1]} = 0\nlarger root = ?`;
+  const intercept = /^The line y = (.+) crosses the y-axis at what y-value\?$/.exec(prompt);
+  if (intercept?.[1]) return `y = ${intercept[1]}\ny-intercept = ?`;
+  return null;
+}
+
+function showTexQuestion(problem: Problem): boolean {
+  if (!problem.tex || !document.body.classList.contains("is-centered")) return false;
+  if (shownQuestion(problem) === "") return false;
+  scroll.dataset.mode = "prompt";
+  scroll.replaceChildren();
+  const block = document.createElement("div");
+  block.className = "log";
+  block.setAttribute("role", "group");
+  block.setAttribute("aria-label", barePrompt(problem));
+  for (const line of problem.tex.split("\n")) {
+    if (!line.trim()) continue;
+    const row = document.createElement("div");
+    row.className = "math";
+    if (line.startsWith("f(x)")) row.classList.add("fn-f");
+    else if (line.startsWith("g(x)")) row.classList.add("fn-g");
+    block.append(row);
+    mountMath(row, line);
+  }
+  scroll.append(block);
+  return true;
+}
+
+function showProblem(problem: Problem, withHint = false): void {
+  if (showTexQuestion(problem)) return;
+  const replacement = shownQuestion(problem);
+  if (replacement === null) {
+    showFrame(presentPrompt(problem, withHint));
+    return;
+  }
+  const hint = withHint ? problem.formatHint.trim() : "";
+  const text = [replacement, hint].filter(Boolean).join("\n\n");
+  if (text) showFrame(text);
+  else {
+    scroll.dataset.mode = "prompt";
+    scroll.replaceChildren();
+  }
 }
 
 function setChoices(choices: { label: string; submit: string }[]): void {
@@ -91,128 +302,415 @@ function setChoices(choices: { label: string; submit: string }[]): void {
   }
 }
 
+function secretsRevealed(): boolean {
+  return progress.highWater >= FIRST_SECRET_SCORE;
+}
+
 function renderChrome(): void {
   const tier = highestUnlocked(progress);
-  status.textContent = `score ${progress.score}    best ${progress.highWater}    tier ${tier.level} ${tier.title}`;
-  tierLabel.textContent = tier.level === 1 ? "terminal" : tier.title.toLowerCase();
+  const nextHud = `score ${progress.score}   best ${progress.highWater}`;
+  const hudChanged = hudText !== "" && hudText !== nextHud;
+  status.textContent = nextHud;
+  hudText = nextHud;
+  if (hudChanged) {
+    status.classList.remove("is-tick");
+    void status.offsetWidth;
+    status.classList.add("is-tick");
+  }
+  tierLabel.textContent = secretsRevealed() ? tier.title.toLowerCase() : "";
   const classes: string[] = [];
   for (let level = 1; level <= tier.level; level += 1) classes.push(`tier-${level}`);
+  if (document.body.classList.contains("breakout")) classes.push("breakout");
+  if (document.body.classList.contains("is-revealing")) classes.push("is-revealing");
+  if (document.body.classList.contains("is-centered")) classes.push("is-centered");
+  if (document.body.classList.contains("is-secret")) classes.push("is-secret");
+  if (document.body.classList.contains("is-right")) classes.push("is-right");
+  if (document.body.classList.contains("is-wrong")) classes.push("is-wrong");
   document.body.className = classes.join(" ");
+  syncAmbient(tier.level);
+}
+
+function openAsNewPlayer(): void {
+  keepSavedProgress();
+  progress = freshProgress();
+  renderChrome();
+}
+
+function replaceQuery(mutate: (params: URLSearchParams) => void): void {
+  const url = new URL(window.location.href);
+  mutate(url.searchParams);
+  const query = url.searchParams.toString();
+  history.replaceState(null, "", `${url.pathname}${query ? `?${query}` : ""}${url.hash}`);
+}
+
+function setTestTag(on: boolean): void {
+  const existing = document.getElementById("test-tag");
+  if (!on) {
+    existing?.remove();
+    return;
+  }
+  if (existing) return;
+  const tag = document.createElement("div");
+  tag.id = "test-tag";
+  tag.className = "test-tag";
+  tag.textContent = "TEST";
+  document.body.append(tag);
+}
+
+/** Every topic, in memory only. The saved score is left alone, and unlock reveals stay off. */
+function enterTestMode(): void {
+  testMode = true;
+  keepSavedProgress();
+  progress = {
+    score: Math.max(progress.score, FULL_UNLOCK_SCORE),
+    highWater: Math.max(progress.highWater, FULL_UNLOCK_SCORE),
+  };
+  renderChrome();
+  setTestTag(true);
+  replaceQuery((params) => {
+    params.delete("new");
+    params.set("test", "1");
+  });
+}
+
+/** Fresh unsaved run. Reload of the plain URL brings the saved score back. */
+function leaveTestForFresh(): void {
+  testMode = false;
+  setTestTag(false);
+  openAsNewPlayer();
+  replaceQuery((params) => {
+    params.delete("test");
+    params.delete("new");
+  });
+}
+
+function toggleTestMode(): void {
+  if (testMode) leaveTestForFresh();
+  else enterTestMode();
+}
+
+function consumeSessionQuery(): void {
+  const url = new URL(window.location.href);
+  if (url.searchParams.get("test") === "1") {
+    enterTestMode();
+    return;
+  }
+  if (url.searchParams.get("new") === "1") {
+    openAsNewPlayer();
+    replaceQuery((params) => params.delete("new"));
+    return;
+  }
+  consumeUnlockQuery();
+}
+
+function applyFullUnlock(): void {
+  progress = {
+    score: Math.max(progress.score, FULL_UNLOCK_SCORE),
+    highWater: Math.max(progress.highWater, FULL_UNLOCK_SCORE),
+  };
+  saveProgress(progress);
+  renderChrome();
+}
+
+function consumeUnlockQuery(): void {
+  const url = new URL(window.location.href);
+  if (url.searchParams.get("unlock") !== "all") return;
+  applyFullUnlock();
+  url.searchParams.delete("unlock");
+  const query = url.searchParams.toString();
+  history.replaceState(null, "", `${url.pathname}${query ? `?${query}` : ""}${url.hash}`);
 }
 
 function showWelcome(): void {
+  clearGlow();
   phase = { type: "welcome" };
+  setPresentation(null);
   renderVisual(stage, undefined);
-  sayArt(WELCOME_ART);
-  say("             ***Welcome to MathBlitz!!***");
-  if (progress.score !== 0 || progress.highWater > 0) {
-    const tier = highestUnlocked(progress);
-    say(`Score restored: ${progress.score} (best ${progress.highWater}, tier ${tier.level} ${tier.title}).`);
-  }
-  say("\nPress Enter to continue.");
-  setChoices([{ label: "continue", submit: "" }]);
+  scroll.dataset.mode = "welcome";
+  scroll.replaceChildren();
+  const banner = document.createElement("div");
+  banner.className = "banner";
+  const art = document.createElement("pre");
+  art.textContent = WELCOME_ART.replace(/^\n+/, "");
+  banner.append(art);
+  const title = document.createElement("p");
+  title.className = "welcome-title";
+  title.textContent = "***Welcome to MathBlitz!!***";
+  scroll.append(banner, title);
+  setChoices([]);
+}
+
+function menuChoices(): { label: string; submit: string }[] {
+  const choices = [
+    { label: "Addition", submit: "1" },
+    { label: "Subtraction", submit: "2" },
+    { label: "Multiplication", submit: "3" },
+    { label: "Division", submit: "4" },
+  ];
+  TIERS.slice(1).forEach((tier, index) => {
+    if (progress.highWater >= tier.minScore) choices.push({ label: tier.title, submit: String(index + 5) });
+  });
+  return choices;
 }
 
 function menuText(): string {
-  const lines = ["", "Main menu", "---------", "1) Addition", "2) Subtraction", "3) Multiplication", "4) Division"];
-  TIERS.slice(1).forEach((tier, index) => {
-    const key = String(index + 5);
-    if (progress.highWater >= tier.minScore) lines.push(`${key}) ${tier.title}`);
-    else lines.push(`   ${tier.title} — unlocks at best ${tier.minScore}`);
-  });
-  const tier = highestUnlocked(progress);
+  const lines = ["", "Main menu", "---------"];
+  for (const choice of menuChoices()) lines.push(`${choice.submit}) ${choice.label}`);
   lines.push("");
-  lines.push(`Score: ${progress.score}    Best: ${progress.highWater}`);
-  lines.push(`Tier ${tier.level}: ${tier.title}`);
-  lines.push("Tiers stay unlocked once your best score reaches them.");
-  lines.push("A wrong answer costs 100 points and does not lock a tier.");
+  if (secretsRevealed()) {
+    const tier = highestUnlocked(progress);
+    lines.push(`Tier ${tier.level}: ${tier.title}`);
+  }
+  lines.push("A wrong answer costs 100 points.");
   lines.push("");
-  lines.push("Which arithmetic operation would you like to practice?");
   lines.push("Enter a number, Q to quit, or RESET to clear your score.");
   return lines.join("\n");
 }
 
-function showMenu(): void {
+function showMenu(note = ""): void {
+  clearGlow();
   phase = { type: "menu" };
+  setPresentation(null);
   renderVisual(stage, undefined);
-  say(menuText());
-  const buttons: { label: string; submit: string }[] = [
-    { label: "1 add", submit: "1" },
-    { label: "2 sub", submit: "2" },
-    { label: "3 mul", submit: "3" },
-    { label: "4 div", submit: "4" },
-  ];
-  TIERS.slice(1).forEach((tier, index) => {
-    if (progress.highWater >= tier.minScore) {
-      buttons.push({ label: `${index + 5} ${tier.title}`, submit: String(index + 5) });
-    }
-  });
-  buttons.push({ label: "quit", submit: "Q" });
-  setChoices(buttons);
+  showFrame(note ? `${menuText()}\n\n${note}` : menuText());
+  setChoices([]);
 }
 
 function askDigits(op: Exclude<Op, "div">): void {
   phase = { type: "ask-digits", op };
+  setPresentation(null);
   renderVisual(stage, undefined);
   const title = op === "add" ? "Addition" : op === "sub" ? "Subtraction" : "Multiplication";
-  const verb = op === "add" ? "adding" : op === "sub" ? "subtracting" : "multiplying";
   const max = op === "mul" ? MUL_DIGIT_MAX : ADD_DIGIT_MAX;
-  say(
-    `\n*** Welcome to MathBlitz: ${title} ***\n\nHow many digits would you like to practice ${verb}?\nEnter an integer from 1 to ${max} (exactly that many digits), or B to return to the menu.`,
+  showFrame(
+    `${title}\n\nHow many digits? Enter 1 to ${max}, or B for the menu.`,
   );
-  setChoices([{ label: "menu", submit: "B" }]);
+  setChoices([]);
 }
 
 function askDividend(): void {
   phase = { type: "ask-dividend" };
+  setPresentation(null);
   renderVisual(stage, undefined);
-  say(
-    `\n*** Welcome to MathBlitz: Division ***\n\nPlease enter 2 or greater (up to ${DIVIDEND_MAX}) for the number of digits of the dividend, or B to return to the menu.`,
+  showFrame(
+    `Division\n\nDigits in the dividend: 2 to ${DIVIDEND_MAX}, or B for the menu.`,
   );
-  setChoices([{ label: "menu", submit: "B" }]);
+  setChoices([]);
 }
 
 function askDivisor(dividendDigits: number): void {
   phase = { type: "ask-divisor", dividendDigits };
-  say(`How many digits would you like the divisor to be? Enter an integer from 1 to ${dividendDigits}, or B to return.`);
-  setChoices([{ label: "menu", submit: "B" }]);
+  showFrame(`Digits in the divisor: 1 to ${dividendDigits}, or B for the menu.`);
+  setChoices([]);
+}
+
+function parkReadout(): void {
+  const readout = stage.querySelector(".space-readout");
+  if (readout) scroll.append(readout);
+}
+
+/** Give every question a name screen readers can reach, plus MathML where KaTeX drew it. */
+function exposeQuestion(problem: Problem): void {
+  const name = barePrompt(problem);
+  const log = scroll.querySelector(".log");
+  if (log instanceof HTMLElement) {
+    log.setAttribute("role", "group");
+    log.setAttribute("aria-label", name);
+  }
+  const readout = scroll.querySelector(".space-readout");
+  if (readout instanceof HTMLElement) {
+    readout.setAttribute("role", "group");
+    readout.setAttribute("aria-label", name);
+  }
+  const card = stage.querySelector(".expr-card");
+  if (card instanceof HTMLElement) {
+    card.setAttribute("role", "group");
+    card.setAttribute("aria-label", name);
+  }
+  const inStage = card instanceof HTMLElement
+    || (shownQuestion(problem) === "" && !(log instanceof HTMLElement) && !(readout instanceof HTMLElement));
+  if (inStage) {
+    stage.removeAttribute("aria-hidden");
+    if (card instanceof HTMLElement) {
+      stage.removeAttribute("role");
+      stage.removeAttribute("aria-label");
+    } else {
+      stage.setAttribute("role", "img");
+      stage.setAttribute("aria-label", name);
+      for (const canvas of stage.querySelectorAll("canvas")) canvas.setAttribute("aria-hidden", "true");
+    }
+  } else {
+    stage.setAttribute("aria-hidden", "true");
+    stage.removeAttribute("role");
+    stage.removeAttribute("aria-label");
+  }
+}
+
+function closeMatrixEntry(): void {
+  matrixStep = null;
+  form.classList.remove("is-shape", "is-grid");
+  shapeAsk.hidden = true;
+  shapeAsk.replaceChildren();
+  answerGrid.hidden = true;
+  answerGrid.replaceChildren();
+}
+
+function showShapeStep(): void {
+  matrixStep = { kind: "shape" };
+  form.classList.add("is-shape");
+  form.classList.remove("is-grid");
+  answerGrid.hidden = true;
+  answerGrid.replaceChildren();
+  shapeAsk.hidden = false;
+  if (!shapeAsk.querySelector(".katex")) mountMath(shapeAsk, "\\text{shape: rows} \\times \\text{cols}");
+  input.value = "";
+  syncAnswerCaret();
+  input.focus();
+}
+
+function gridInputs(): HTMLInputElement[] {
+  return [...answerGrid.querySelectorAll("input")];
+}
+
+function showGrid(rows: number, cols: number): void {
+  matrixStep = { kind: "grid", rows, cols };
+  form.classList.remove("is-shape");
+  form.classList.add("is-grid");
+  shapeAsk.hidden = true;
+  answerGrid.hidden = false;
+  answerGrid.replaceChildren();
+  const left = document.createElement("span");
+  left.className = "wing";
+  left.setAttribute("aria-hidden", "true");
+  const right = document.createElement("span");
+  right.className = "wing right";
+  right.setAttribute("aria-hidden", "true");
+  const cells = document.createElement("div");
+  cells.className = "cells";
+  cells.style.gridTemplateColumns = `repeat(${cols}, max-content)`;
+  const count = rows * cols;
+  for (let index = 0; index < count; index += 1) {
+    const cell = document.createElement("input");
+    cell.type = "text";
+    cell.inputMode = "text";
+    cell.enterKeyHint = index === count - 1 ? "done" : "next";
+    cell.autocomplete = "off";
+    cell.spellcheck = false;
+    cell.autocapitalize = "off";
+    cell.placeholder = "\u00b7";
+    cell.setAttribute("aria-label", `Row ${Math.floor(index / cols) + 1}, column ${(index % cols) + 1}`);
+    cell.addEventListener("focus", () => cell.classList.add("is-on"));
+    cell.addEventListener("blur", () => cell.classList.remove("is-on"));
+    cell.addEventListener("input", () => {
+      const negative = cell.value.includes("-");
+      const digits = cell.value.replace(/\D/g, "");
+      const next = `${negative ? "-" : ""}${digits}`;
+      if (cell.value !== next) cell.value = next;
+      cell.classList.remove("is-empty");
+    });
+    cells.append(cell);
+  }
+  answerGrid.append(left, cells, right);
+  const firstCell = gridInputs()[0];
+  firstCell?.classList.add("is-on");
+  firstCell?.focus();
+}
+
+function submitGrid(): void {
+  if (glowLock || matrixStep?.kind !== "grid" || phase.type !== "answer") return;
+  const expected = phase.problem.matrix;
+  if (!expected) return;
+  const current = phase;
+  const shape = matrixStep;
+  const inputs = gridInputs();
+  const entries: (number | null)[] = [];
+  let firstBlank: HTMLInputElement | null = null;
+  for (const cell of inputs) {
+    const ok = /^-?\d+$/.test(cell.value.trim());
+    cell.classList.toggle("is-empty", !ok);
+    if (!ok) {
+      if (!firstBlank) firstBlank = cell;
+      entries.push(null);
+    } else {
+      entries.push(Number(cell.value));
+    }
+  }
+  if (firstBlank) {
+    firstBlank.focus();
+    return;
+  }
+  const grade = gradeMatrix(expected, shape, entries);
+  if (grade === "incomplete") return;
+  settleGrade(grade === "correct", current);
 }
 
 function startPlay(ctx: PlayContext, problem = makeProblem(ctx.tierId, rng, ctx.arithmetic)): void {
+  clearGlow();
+  closeMatrixEntry();
   phase = { type: "answer", problem, ctx };
-  say(`\n${problem.prompt}`);
+  setPresentation(ctx.tierId);
+  showProblem(problem);
+  stage.dataset.tier = ctx.tierId;
   renderVisual(stage, problem.visual);
-  say("Answer, then Enter. B returns to the menu.");
-  setChoices([{ label: "menu", submit: "B" }]);
+  parkReadout();
+  exposeQuestion(problem);
+  setChoices([]);
+  if (problem.matrix) showShapeStep();
 }
 
-function award(correct: boolean): void {
+function award(correct: boolean): ReturnType<typeof applyResult>["unlocked"] {
   const result = applyResult(progress, correct);
   progress = result.progress;
   saveProgress(progress);
   renderChrome();
-  say(`\nScore: ${progress.score}`);
-  for (const tier of result.unlocked) {
-    say(`>> TIER ${tier.level} UNLOCKED: ${tier.title}`);
+  if (result.unlocked.length > 0) {
+    document.body.classList.remove("is-revealing");
+    void document.body.offsetWidth;
+    document.body.classList.add("is-revealing");
+    window.setTimeout(() => document.body.classList.remove("is-revealing"), 700);
   }
+  return result.unlocked;
 }
 
 function handleMenu(raw: string): void {
   const cmd = raw.trim();
   const lower = cmd.toLowerCase();
+  if (lower === "test") {
+    toggleTestMode();
+    showMenu(
+      testMode
+        ? "Test mode. Every topic is open, and your saved score stays put."
+        : "Fresh player. Your saved score is still in this browser. Reload to return to it.",
+    );
+    return;
+  }
+  if (lower === "unlockall") {
+    applyFullUnlock();
+    showMenu();
+    return;
+  }
+  if (lower === "new") {
+    leaveTestForFresh();
+    showMenu("New player screen. Your saved score is still in this browser. Reload to return to it.");
+    return;
+  }
   if (lower === "q") {
     phase = { type: "bye" };
-    const tier = highestUnlocked(progress);
     renderVisual(stage, undefined);
-    say(
-      `Thanks for playing MathBlitz.\nFinal score: ${progress.score}\nBest: ${progress.highWater}\nYou reached tier ${tier.level}: ${tier.title}.\n\nPress Enter to play again.`,
-    );
+    const tierLine = secretsRevealed()
+      ? `\nYou reached tier ${highestUnlocked(progress).level}: ${highestUnlocked(progress).title}.`
+      : "";
+    showFrame(`Thanks for playing MathBlitz.${tierLine}\n\nPress Enter to play again.`);
     setChoices([{ label: "play again", submit: "" }]);
     return;
   }
   if (lower === "reset") {
     phase = { type: "confirm-reset" };
-    say("Type RESET again to clear your score and unlocked tiers. Anything else cancels.");
+    showFrame(
+      secretsRevealed()
+        ? "Type RESET again to clear your score and unlocked tiers. Anything else cancels."
+        : "Type RESET again to clear your score. Anything else cancels.",
+    );
     setChoices([
       { label: "confirm reset", submit: "RESET" },
       { label: "cancel", submit: "cancel" },
@@ -224,7 +722,7 @@ function handleMenu(raw: string): void {
     return;
   }
   if (!/^\d+$/.test(cmd)) {
-    say("Please enter a number, Q to quit, or RESET.");
+    showMenu("Please enter a number, Q to quit, or RESET.");
     return;
   }
   const n = Number(cmd);
@@ -233,12 +731,8 @@ function handleMenu(raw: string): void {
   if (n === 3) return askDigits("mul");
   if (n === 4) return askDividend();
   const tier = TIERS[n - 4];
-  if (!tier || n < 5) {
-    say("Please enter a menu number, Q to quit, or RESET.");
-    return;
-  }
-  if (progress.highWater < tier.minScore) {
-    say(`${tier.title} is locked. Reach a best score of ${tier.minScore}. Your best is ${progress.highWater}.`);
+  if (!tier || n < 5 || progress.highWater < tier.minScore) {
+    showMenu("Please enter a menu number, Q to quit, or RESET.");
     return;
   }
   startPlay({ tierId: tier.id });
@@ -254,13 +748,15 @@ function handleDigits(raw: string, op: Exclude<Op, "div">): void {
   if (raw.trim().toLowerCase() === "b") return showMenu();
   const digits = readWholeNumber(raw);
   if (digits === null) {
-    say("Please enter only a positive integer!");
+    askDigits(op);
+    showFrame("Enter a whole number of digits, or B for the menu.");
     return;
   }
   const options: ArithmeticOptions = { op, digits };
   const error = validateArithmeticOptions(options);
   if (error) {
-    say(error);
+    askDigits(op);
+    showFrame(error);
     return;
   }
   startPlay({ tierId: "arithmetic", arithmetic: options });
@@ -269,17 +765,9 @@ function handleDigits(raw: string, op: Exclude<Op, "div">): void {
 function handleDividend(raw: string): void {
   if (raw.trim().toLowerCase() === "b") return showMenu();
   const digits = readWholeNumber(raw);
-  if (digits === null) {
-    say("Please enter only a positive integer!");
-    return;
-  }
-  const error = validateArithmeticOptions({ op: "div", dividendDigits: digits, divisorDigits: 1 });
-  if (error && (digits < 2 || digits > DIVIDEND_MAX)) {
-    say(error);
-    return;
-  }
-  if (digits < 2 || digits > DIVIDEND_MAX) {
-    say(`Please enter an integer from 2 to ${DIVIDEND_MAX}.`);
+  if (digits === null || digits < 2 || digits > DIVIDEND_MAX) {
+    askDividend();
+    showFrame(`Enter an integer from 2 to ${DIVIDEND_MAX}.`);
     return;
   }
   askDivisor(digits);
@@ -289,40 +777,142 @@ function handleDivisor(raw: string, dividendDigits: number): void {
   if (raw.trim().toLowerCase() === "b") return showMenu();
   const digits = readWholeNumber(raw);
   if (digits === null) {
-    say("Please enter only a positive integer!");
+    askDivisor(dividendDigits);
+    showFrame("Enter a whole number of digits, or B for the menu.");
     return;
   }
   const options: ArithmeticOptions = { op: "div", dividendDigits, divisorDigits: digits };
   const error = validateArithmeticOptions(options);
   if (error) {
-    say(error);
+    askDivisor(dividendDigits);
+    showFrame(error);
     return;
   }
   startPlay({ tierId: "arithmetic", arithmetic: options });
 }
 
+function upperTier(id: TierId): boolean {
+  return id !== "arithmetic";
+}
+
+/** Red glow with no score change, used when a shape is not a grid size yet. */
+function flashWrong(after: () => void): void {
+  glowLock = true;
+  document.body.classList.remove("is-right", "is-wrong");
+  void document.body.offsetWidth;
+  document.body.classList.add("is-wrong");
+  glowTimer = window.setTimeout(() => {
+    clearGlow();
+    after();
+  }, 500);
+}
+
+/** Green or red glow. A correct answer moves on by itself. A wrong one stays put. */
+function cueAnswer(correct: boolean, current: Extract<Phase, { type: "answer" }>): void {
+  glowLock = true;
+  document.body.classList.remove("is-right", "is-wrong");
+  void document.body.offsetWidth;
+  document.body.classList.add(correct ? "is-right" : "is-wrong");
+  if (correct) playConfirmTone();
+  glowTimer = window.setTimeout(() => {
+    const sameProblem = phase.type === "answer" && phase.problem === current.problem;
+    clearGlow();
+    if (!sameProblem) return;
+    if (correct) startPlay(current.ctx);
+    else if (current.problem.matrix) showShapeStep();
+    else input.focus();
+  }, 500);
+}
+
+function settleGrade(correct: boolean, current: Extract<Phase, { type: "answer" }>): void {
+  const unlocked = award(correct);
+  const tier = unlocked[0];
+  if (tier && !testMode) {
+    phase = { type: "secret", tier, ctx: current.ctx };
+    showSecret(tier, false);
+    playUnlockChime();
+    return;
+  }
+  cueAnswer(correct, current);
+}
+
 function handleAnswer(raw: string, current: Extract<Phase, { type: "answer" }>): void {
+  if (glowLock) return;
+  if (current.problem.matrix && matrixStep?.kind === "shape") {
+    if (raw.trim().toLowerCase() === "b") return showMenu();
+    if (!raw.trim()) return;
+    const shape = parseShape(raw);
+    if (!shape) {
+      flashWrong(() => {
+        input.value = "";
+        syncAnswerCaret();
+        input.focus();
+      });
+      return;
+    }
+    showGrid(shape.rows, shape.cols);
+    return;
+  }
+  if (current.problem.matrix) return;
   if (raw.trim().toLowerCase() === "b") return showMenu();
   const grade = gradeAnswer(current.problem, raw);
   if (grade === "invalid") {
-    say(current.problem.tolerance <= 0 ? "Please enter integer values only!" : current.problem.formatHint);
+    showProblem(current.problem, true);
     return;
   }
-  award(grade === "correct");
+  const unlocked = award(grade === "correct");
+  const tier = unlocked[0];
+  if (tier && !testMode) {
+    phase = { type: "secret", tier, ctx: current.ctx };
+    showSecret(tier, false);
+    playUnlockChime();
+    return;
+  }
+  if (upperTier(current.problem.tierId)) {
+    cueAnswer(grade === "correct", current);
+    return;
+  }
   phase = { type: "feedback", problem: current.problem, ctx: current.ctx, correct: grade === "correct" };
-  if (grade === "correct") {
-    say("Congratulations! Enter B to return to the previous menu, or enter any other key to try another problem:");
-    setChoices([
-      { label: "another", submit: "" },
-      { label: "menu", submit: "B" },
-    ]);
+  const verdict = grade === "correct" ? "Correct." : "Not quite.";
+  const next = grade === "correct" ? "Enter for another problem. B for the menu." : "Enter to try again. B for the menu.";
+  const lines = [`You answered ${raw.trim()} — ${verdict}`, "", next];
+  showFrame(lines.join("\n"));
+  setChoices([]);
+  renderVisual(stage, undefined);
+}
+
+function showSecret(tier: Tier, repeat: boolean): void {
+  clearGlow();
+  document.body.classList.add("is-secret");
+  setPresentation(null);
+  renderVisual(stage, undefined);
+  const ask = repeat ? "Y or N?" : "Check it out?  Y / N";
+  showFrame(["Correct.", "", `You unlocked a secret: ${tier.title}`, "", ask].join("\n"));
+  setChoices([]);
+}
+
+function clearSecret(): void {
+  document.body.classList.remove("is-secret");
+}
+
+function handleSecret(raw: string, current: Extract<Phase, { type: "secret" }>): void {
+  const cmd = raw.trim().toLowerCase();
+  if (cmd === "b") {
+    clearSecret();
+    showMenu();
     return;
   }
-  say("Oooof! Not quite. Enter B to return to the previous menu, or enter any other key to try again:");
-  setChoices([
-    { label: "try again", submit: "" },
-    { label: "menu", submit: "B" },
-  ]);
+  if (cmd === "y" || cmd === "yes" || cmd === "") {
+    clearSecret();
+    startPlay({ tierId: current.tier.id });
+    return;
+  }
+  if (cmd === "n" || cmd === "no") {
+    clearSecret();
+    startPlay(current.ctx);
+    return;
+  }
+  showSecret(current.tier, true);
 }
 
 function handleFeedback(raw: string, current: Extract<Phase, { type: "feedback" }>): void {
@@ -337,6 +927,21 @@ function handleFeedback(raw: string, current: Extract<Phase, { type: "feedback" 
 function handle(raw: string): void {
   switch (phase.type) {
     case "welcome":
+      if (raw.trim().toLowerCase() === "test") {
+        toggleTestMode();
+        showMenu(
+          testMode
+            ? "Test mode. Every topic is open, and your saved score stays put."
+            : "Fresh player. Your saved score is still in this browser. Reload to return to it.",
+        );
+        return;
+      }
+      if (raw.trim().toLowerCase() === "new") {
+        leaveTestForFresh();
+        showMenu("New player screen. Your saved score is still in this browser. Reload to return to it.");
+        return;
+      }
+      if (raw.trim().toLowerCase() === "unlockall") applyFullUnlock();
       showMenu();
       return;
     case "menu":
@@ -357,15 +962,22 @@ function handle(raw: string): void {
     case "feedback":
       handleFeedback(raw, phase);
       return;
+    case "secret":
+      handleSecret(raw, phase);
+      return;
     case "confirm-reset":
       if (raw.trim().toLowerCase() === "reset") {
-        progress = clearProgress();
-        renderChrome();
-        say("Score cleared.");
+        if (testMode) {
+          enterTestMode();
+          showMenu("Test mode leaves your saved score alone.");
+        } else {
+          progress = clearProgress();
+          renderChrome();
+          showMenu("Score cleared.");
+        }
       } else {
-        say("Cancelled.");
+        showMenu("Cancelled.");
       }
-      showMenu();
       return;
     case "bye":
       showMenu();
@@ -377,15 +989,99 @@ function handle(raw: string): void {
   }
 }
 
+function syncAnswerCaret(): void {
+  form.classList.toggle("has-answer", input.value.length > 0);
+}
+
 form.addEventListener("submit", (event) => {
   event.preventDefault();
+  if (glowLock) {
+    input.value = "";
+    syncAnswerCaret();
+    return;
+  }
+  if (matrixStep?.kind === "grid") {
+    submitGrid();
+    return;
+  }
   const raw = input.value;
   input.value = "";
-  say(`> ${raw}`);
+  syncAnswerCaret();
   handle(raw);
-  input.focus();
+  if (!answerGrid.querySelector("input")) input.focus();
 });
 
+answerGrid.addEventListener("keydown", (event) => {
+  if (matrixStep?.kind !== "grid") return;
+  const inputs = gridInputs();
+  const index = inputs.indexOf(event.target as HTMLInputElement);
+  if (index < 0) return;
+  const { rows, cols } = matrixStep;
+  const row = Math.floor(index / cols);
+  const col = index % cols;
+  let next = index;
+  if (event.key === "ArrowRight") next = col + 1 < cols ? index + 1 : index;
+  else if (event.key === "ArrowLeft") next = col > 0 ? index - 1 : index;
+  else if (event.key === "ArrowDown") next = row + 1 < rows ? index + cols : index;
+  else if (event.key === "ArrowUp") next = row > 0 ? index - cols : index;
+  else if (event.key === "Tab") next = event.shiftKey ? Math.max(0, index - 1) : Math.min(inputs.length - 1, index + 1);
+  else if (event.key === "Backspace" && inputs[index]?.value === "" && index > 0) next = index - 1;
+  else return;
+  if (event.key !== "Tab" && event.key !== "Backspace" && next === index) return;
+  event.preventDefault();
+  if (next !== index) inputs[next]?.focus();
+});
+
+input.addEventListener("input", syncAnswerCaret);
+
+function refocusCommand(event: Event): void {
+  const target = event.target;
+  if (target instanceof Element && target.closest("#cmd, .answer-grid")) return;
+  const touch = event instanceof PointerEvent && event.pointerType === "touch";
+  if (!touch && event.type !== "click" && event.cancelable) event.preventDefault();
+  input.focus({ preventScroll: true });
+}
+
+document.addEventListener("pointerdown", refocusCommand, true);
+document.addEventListener("mousedown", refocusCommand, true);
+document.addEventListener("click", refocusCommand, true);
+document.addEventListener("click", (event) => {
+  if (phase.type !== "welcome") return;
+  // Enter already clicks the submit button. Ignore that click so it does not submit twice.
+  if (event.target instanceof Element && event.target.closest("#composer")) return;
+  form.requestSubmit();
+});
+
+document.addEventListener("keydown", (event) => {
+  if (glowLock) {
+    event.preventDefault();
+    input.value = "";
+    syncAnswerCaret();
+    return;
+  }
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if (matrixStep?.kind === "grid") {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      showShapeStep();
+    }
+    return;
+  }
+  const empty = input.value.length === 0;
+  if (empty && phase.type === "answer" && upperTier(phase.problem.tierId)) {
+    if (event.key === "Escape" || event.key === "b" || event.key === "B") {
+      event.preventDefault();
+      showMenu();
+      return;
+    }
+  }
+  if (event.key !== "m" && event.key !== "M") return;
+  if (!empty) return;
+  event.preventDefault();
+  toggleMute();
+}, true);
+
+consumeSessionQuery();
 renderChrome();
 showWelcome();
 input.focus();
