@@ -61,7 +61,7 @@ describe("upper-tier tex", () => {
       /\^1(?!\d)/,
       /(?<![\d.\\])1[a-zA-Z]/,
       /\+[ \t]*-/,
-      /-[ \t]*-/,
+      /(?<!-)-[ \t]*-(?!-)/,
       /\\text\{wait\}/,
       /C \/ D/,
       /Answer C or D/,

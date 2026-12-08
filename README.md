@@ -1,8 +1,6 @@
 # Math Blitz
 
-[![Play MathBlitz — Try it out](https://img.shields.io/badge/Play%20MathBlitz-Try%20it%20out-111111?style=for-the-badge)](https://skinnercm.github.io/mathblitz/)
-
-**[Play MathBlitz — Try it out](https://skinnercm.github.io/mathblitz/)**
+[![Play MathBlitz — Try it out](https://img.shields.io/badge/Play%20MathBlitz-Try%20it%20out-238636?style=for-the-badge&labelColor=238636)](https://skinnercm.github.io/mathblitz/)
 
 The link works once Settings → Pages → Source is set to GitHub Actions.
 
@@ -14,7 +12,7 @@ It starts with plain arithmetic, but it doesn't stop there. Keep your score clim
 
 ## Play
 
-**In your browser:** [Play MathBlitz](https://skinnercm.github.io/mathblitz/) — [try it out](https://skinnercm.github.io/mathblitz/). There's nothing to install. The link works once Settings → Pages → Source is set to GitHub Actions.
+**In your browser:** use the Play MathBlitz button above. There's nothing to install.
 
 **Locally:**
 

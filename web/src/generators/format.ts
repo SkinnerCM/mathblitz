@@ -228,7 +228,9 @@ export function buildProblem(input: {
 }): Problem {
   const values = Array.isArray(input.answer) ? input.answer : [input.answer];
   if (values.some((value) => !Number.isFinite(value))) throw new Error(`non-finite answer for ${input.tierId}`);
-  const prompt = `${cleanTex(input.prompt)}\n\n${input.formatHint}`;
+  // Stacked arithmetic is plain text. cleanTex would drop a leading + and the dash rule.
+  const shown = input.tierId === "arithmetic" ? input.prompt : cleanTex(input.prompt);
+  const prompt = `${shown}\n\n${input.formatHint}`;
   const tex = input.tex === undefined ? undefined : cleanTex(input.tex);
   const visual = input.visual ? (concealNumbers(input.visual, prompt, values) as VisualSpec) : undefined;
   return {

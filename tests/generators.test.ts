@@ -62,6 +62,22 @@ describe("tier generators", () => {
     expect(validateArithmeticOptions({ op: "div", dividendDigits: 2, divisorDigits: 3 })).not.toBeNull();
   });
 
+  it("keeps the operator and underline on stacked arithmetic", () => {
+    const layouts = [
+      { options: { op: "add" as const, digits: 1 }, symbol: "+" },
+      { options: { op: "sub" as const, digits: 1 }, symbol: "-" },
+      { options: { op: "mul" as const, digits: 1 }, symbol: "×" },
+      { options: { op: "div" as const, dividendDigits: 2, divisorDigits: 1 }, symbol: "÷" },
+    ];
+    for (const layout of layouts) {
+      const problem = makeProblem("arithmetic", mulberry32(1), layout.options);
+      const lines = problem.prompt.split("\n");
+      expect(lines[0]).toBe("Hey! Can you solve this?");
+      expect(lines.some((line) => line.startsWith(`${layout.symbol} `))).toBe(true);
+      expect(lines.some((line) => /^-{2,}$/.test(line))).toBe(true);
+    }
+  });
+
   it("adds visual specs to the richer geometry-through-linear-algebra tiers", () => {
     for (const tier of TIERS.slice(5)) {
       expect(makeProblem(tier.id, mulberry32(tier.minScore)).visual).toBeDefined();
