@@ -2,7 +2,6 @@
 
 [![Play MathBlitz — Try it out](https://img.shields.io/badge/Play%20MathBlitz-Try%20it%20out-238636?style=for-the-badge&labelColor=238636)](https://skinnercm.github.io/mathblitz/)
 
-The link works once Settings → Pages → Source is set to GitHub Actions.
 
 A simple little project to keep your math sharp.
 
