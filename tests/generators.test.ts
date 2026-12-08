@@ -62,6 +62,22 @@ describe("tier generators", () => {
     expect(validateArithmeticOptions({ op: "div", dividendDigits: 2, divisorDigits: 3 })).not.toBeNull();
   });
 
+  it("draws like terms as one expression, not a balance", () => {
+    let seen = 0;
+    for (let seed = 0; seed < 80 && seen < 8; seed += 1) {
+      const problem = makeProblem("pre-algebra", mulberry32(seed));
+      if (!problem.prompt.startsWith("Combine like terms:")) continue;
+      seen += 1;
+      expect(problem.visual?.kind).toBe("card");
+      if (problem.visual?.kind !== "card") continue;
+      expect(problem.visual.caption).toBe("like terms");
+      expect(problem.visual.lines).toHaveLength(1);
+      expect(problem.visual.lines[0]).toMatch(/x\s[+-]\s/);
+      expect(problem.visual.lines[0]).not.toContain("=");
+    }
+    expect(seen).toBeGreaterThan(0);
+  });
+
   it("keeps the operator and underline on stacked arithmetic", () => {
     const layouts = [
       { options: { op: "add" as const, digits: 1 }, symbol: "+" },

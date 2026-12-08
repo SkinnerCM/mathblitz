@@ -31,7 +31,7 @@ function combine(rng: Rng): Problem {
     formatHint: HINT_INT,
     given: [left, right],
     tex: "\\text{coefficient of } x = ?",
-    visual: { kind: "balance", left: term(left), right: term(right), caption: "like terms" },
+    visual: { kind: "card", lines: [expr], caption: "like terms" },
   });
 }
 
