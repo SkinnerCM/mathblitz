@@ -189,6 +189,19 @@ body:not(.is-centered) .choices:not(:empty) {
   font: inherit;
 }
 
+.miss-note {
+  margin: 0 0 0.65rem;
+  color: #ff5a6a;
+  font-size: 0.95rem;
+  letter-spacing: 0.04em;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .log.is-shaking {
+    animation: answer-shake 0.45s ease-in-out;
+  }
+}
+
 .banner {
   display: flex;
   justify-content: center;

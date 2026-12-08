@@ -57,6 +57,9 @@ let phase: Phase = { type: "welcome" };
 let hudText = "";
 let glowLock = false;
 let glowTimer = 0;
+let missTimer = 0;
+/** Correct arithmetic answers that still showed the Enter / B note. */
+let arithmeticCoached = 0;
 type MatrixStep = { kind: "shape" } | { kind: "grid"; rows: number; cols: number };
 let matrixStep: MatrixStep | null = null;
 
@@ -895,13 +898,41 @@ function handleAnswer(raw: string, current: Extract<Phase, { type: "answer" }>):
     cueAnswer(grade === "correct", current);
     return;
   }
-  phase = { type: "feedback", problem: current.problem, ctx: current.ctx, correct: grade === "correct" };
-  const verdict = grade === "correct" ? "Correct." : "Not quite.";
-  const next = grade === "correct" ? "Enter for another problem. B for the menu." : "Enter to try again. B for the menu.";
-  const lines = [`You answered ${raw.trim()} — ${verdict}`, "", next];
-  showFrame(lines.join("\n"));
-  setChoices([]);
-  renderVisual(stage, undefined);
+  if (grade === "correct" && arithmeticCoached < 2) {
+    arithmeticCoached += 1;
+    phase = { type: "feedback", problem: current.problem, ctx: current.ctx, correct: true };
+    showFrame(`You answered ${raw.trim()} — Correct.\n\nEnter for another problem. B for the menu.`);
+    setChoices([]);
+    renderVisual(stage, undefined);
+    return;
+  }
+  if (grade === "correct") {
+    startPlay(current.ctx);
+    return;
+  }
+  nudgeMiss();
+}
+
+/** A wrong arithmetic answer stays on the same problem. Typing is not blocked. */
+function nudgeMiss(): void {
+  const log = scroll.querySelector(".log");
+  if (log instanceof HTMLElement) {
+    log.classList.remove("is-shaking");
+    void log.offsetWidth;
+    log.classList.add("is-shaking");
+  }
+  let note = scroll.querySelector(".miss-note");
+  if (!(note instanceof HTMLElement)) {
+    note = document.createElement("p");
+    note.className = "miss-note";
+    note.textContent = "try again";
+    scroll.prepend(note);
+  }
+  window.clearTimeout(missTimer);
+  missTimer = window.setTimeout(() => {
+    scroll.querySelector(".miss-note")?.remove();
+    scroll.querySelector(".log")?.classList.remove("is-shaking");
+  }, 900);
 }
 
 function showSecret(tier: Tier, repeat: boolean): void {
@@ -909,7 +940,7 @@ function showSecret(tier: Tier, repeat: boolean): void {
   document.body.classList.add("is-secret");
   setPresentation(null);
   renderVisual(stage, undefined);
-  const ask = repeat ? "Y or N?" : "Check it out?  Y / N";
+  const ask = repeat ? "Type Y or N, then Enter." : "Check it out? Type Y or N, then Enter.";
   showFrame(["Correct.", "", `You unlocked a secret: ${tier.title}`, "", ask].join("\n"));
   setChoices([]);
 }
@@ -920,12 +951,13 @@ function clearSecret(): void {
 
 function handleSecret(raw: string, current: Extract<Phase, { type: "secret" }>): void {
   const cmd = raw.trim().toLowerCase();
+  if (!cmd) return;
   if (cmd === "b") {
     clearSecret();
     showMenu();
     return;
   }
-  if (cmd === "y" || cmd === "yes" || cmd === "") {
+  if (cmd === "y" || cmd === "yes") {
     clearSecret();
     startPlay({ tierId: current.tier.id });
     return;
