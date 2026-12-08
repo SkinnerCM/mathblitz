@@ -3,72 +3,141 @@ import { describe, expect, it } from "vitest";
 import {
   TIERS,
   applyResult,
+  clearsToAdvance,
   freshProgress,
   highestUnlocked,
+  pointsFor,
+  tierIsOpen,
   unlockedTiers,
+  withFullUnlock,
 } from "../web/src/state/progression";
 
 describe("progression state", () => {
-  it("defines the ordered tier thresholds", () => {
-    expect(TIERS.map((tier) => tier.minScore)).toEqual([
-      0, 400, 800, 1300, 1800,
-      2400, 3000, 3700, 4500, 5400,
-      6400, 7500, 8700, 10000,
-    ]);
+  it("doubles the points at each topic and raises the next bar by that many clears", () => {
     expect(TIERS).toHaveLength(14);
+    expect(pointsFor(1)).toBe(100);
+    expect(pointsFor(2)).toBe(200);
+    expect(pointsFor(10)).toBe(51200);
+    expect(clearsToAdvance(1)).toBe(6);
+    expect(clearsToAdvance(2)).toBe(6);
+    expect(clearsToAdvance(3)).toBe(8);
+
+    let score = 0;
+    for (const tier of TIERS) {
+      expect(tier.minScore).toBe(score);
+      if (tier.level < TIERS.length) score += pointsFor(tier.level) * clearsToAdvance(tier.level);
+    }
+    expect(TIERS[1].minScore).toBe(600);
+    expect(TIERS[2].minScore).toBe(1800);
+    expect(TIERS[9].minScore).toBe(921800);
+    expect(TIERS[13].minScore).toBeGreaterThan(20_000_000);
   });
 
-  it("starts at arithmetic with no score or high-water progress", () => {
+  it("starts at arithmetic with no score or solves", () => {
     const progress = freshProgress();
 
-    expect(progress).toMatchObject({ score: 0, highWater: 0 });
-    expect(unlockedTiers(progress.highWater)).toHaveLength(1);
-    expect(highestUnlocked(progress)).toEqual(unlockedTiers(progress.highWater)[0]);
+    expect(progress).toEqual({ score: 0, highWater: 0, solved: {} });
+    expect(unlockedTiers(progress)).toHaveLength(1);
+    expect(highestUnlocked(progress).id).toBe("arithmetic");
   });
 
-  it("awards 100 points and unlocks the next tier at its threshold", () => {
-    const result = applyResult({ score: 300, highWater: 300 }, true);
+  it("awards 100 for arithmetic and opens roots only after six solves and the score bar", () => {
+    let progress = freshProgress();
+    for (let count = 0; count < 5; count += 1) {
+      progress = applyResult(progress, true, "arithmetic").progress;
+    }
+    expect(progress.score).toBe(500);
+    expect(unlockedTiers(progress).map((tier) => tier.id)).toEqual(["arithmetic"]);
 
-    expect(result.delta).toBe(100);
-    expect(result.progress).toEqual({ score: 400, highWater: 400 });
-    expect(unlockedTiers(result.progress.highWater).map((tier) => tier.minScore)).toEqual([
-      0, 400,
+    const opened = applyResult(progress, true, "arithmetic");
+    expect(opened.delta).toBe(100);
+    expect(opened.progress.score).toBe(600);
+    expect(opened.progress.solved.arithmetic).toBe(6);
+    expect(opened.unlocked.map((tier) => tier.id)).toEqual(["roots"]);
+  });
+
+  it("does not let an arithmetic grind open anything past roots", () => {
+    const progress = {
+      score: 5_000_000,
+      highWater: 5_000_000,
+      solved: { arithmetic: 50_000 },
+    };
+
+    expect(unlockedTiers(progress).map((tier) => tier.id)).toEqual(["arithmetic", "roots"]);
+    expect(tierIsOpen(progress, TIERS.find((tier) => tier.id === "linear-algebra")!)).toBe(false);
+    expect(tierIsOpen(progress, TIERS.find((tier) => tier.id === "algebra-2")!)).toBe(false);
+  });
+
+  it("keeps algebra 2 locked until algebra 1 has been solved, even with the score", () => {
+    const algebra2 = TIERS.find((tier) => tier.id === "algebra-2")!;
+    const progress = {
+      score: algebra2.minScore,
+      highWater: algebra2.minScore,
+      solved: { "algebra-1": 0 },
+    };
+
+    expect(tierIsOpen(progress, algebra2)).toBe(false);
+  });
+
+  it("opens the next topic when the previous one has enough correct answers and the score has arrived", () => {
+    let progress = freshProgress();
+    for (let count = 0; count < 6; count += 1) progress = applyResult(progress, true, "arithmetic").progress;
+    for (let count = 0; count < 5; count += 1) progress = applyResult(progress, true, "roots").progress;
+    expect(highestUnlocked(progress).id).toBe("roots");
+
+    const opened = applyResult(progress, true, "roots");
+    expect(opened.delta).toBe(200);
+    expect(opened.progress.solved.roots).toBe(6);
+    expect(opened.unlocked.map((tier) => tier.id)).toEqual(["pre-algebra"]);
+    expect(highestUnlocked(opened.progress).id).toBe("pre-algebra");
+  });
+
+  it("deducts the topic's own points without relocking a proved topic", () => {
+    const progress = {
+      score: 1800,
+      highWater: 1800,
+      solved: { arithmetic: 6, roots: 6 },
+    };
+    const result = applyResult(progress, false, "roots");
+
+    expect(result.delta).toBe(-200);
+    expect(result.progress.score).toBe(1600);
+    expect(result.progress.highWater).toBe(1800);
+    expect(result.progress.solved.roots).toBe(6);
+    expect(unlockedTiers(result.progress).map((tier) => tier.id)).toEqual([
+      "arithmetic",
+      "roots",
+      "pre-algebra",
     ]);
-  });
-
-  it("deducts 100 points without relocking a high-water tier", () => {
-    const result = applyResult({ score: 400, highWater: 800 }, false);
-
-    expect(result.delta).toBe(-100);
-    expect(result.progress).toEqual({ score: 300, highWater: 800 });
-    expect(unlockedTiers(result.progress.highWater)).toHaveLength(3);
-  });
-
-  it("reports newly crossed tiers separately from the persistent progress", () => {
-    const result = applyResult({ score: 790, highWater: 790 }, true);
-
-    expect(result.progress).toEqual({ score: 890, highWater: 890 });
-    expect(result.unlocked.map((tier) => tier.minScore)).toEqual([800]);
+    expect(result.unlocked).toEqual([]);
   });
 
   it("reports a tier once, on the first crossing, and not after the score drops and climbs back", () => {
-    const first = applyResult({ score: 300, highWater: 300 }, true);
+    let progress = freshProgress();
+    for (let count = 0; count < 5; count += 1) progress = applyResult(progress, true, "arithmetic").progress;
+    const first = applyResult(progress, true, "arithmetic");
     expect(first.unlocked.map((tier) => tier.id)).toEqual(["roots"]);
 
-    const dropped = applyResult(first.progress, false);
-    expect(dropped.progress).toEqual({ score: 300, highWater: 400 });
+    const dropped = applyResult(first.progress, false, "arithmetic");
+    expect(dropped.progress.highWater).toBe(600);
     expect(dropped.unlocked).toEqual([]);
 
-    const climbed = applyResult(dropped.progress, true);
-    expect(climbed.progress).toEqual({ score: 400, highWater: 400 });
+    const climbed = applyResult(dropped.progress, true, "arithmetic");
     expect(climbed.unlocked).toEqual([]);
   });
 
   it("does not mutate its input progress", () => {
-    const progress = { score: 0, highWater: 0 };
-    const result = applyResult(progress, true);
+    const progress = freshProgress();
+    const result = applyResult(progress, true, "arithmetic");
 
-    expect(progress).toEqual({ score: 0, highWater: 0 });
+    expect(progress).toEqual({ score: 0, highWater: 0, solved: {} });
     expect(result.progress).not.toBe(progress);
+    expect(result.progress.solved).not.toBe(progress.solved);
+  });
+
+  it("can open every topic for a test session", () => {
+    const progress = withFullUnlock(freshProgress());
+    expect(unlockedTiers(progress)).toHaveLength(TIERS.length);
+    expect(highestUnlocked(progress).id).toBe("probability");
   });
 });

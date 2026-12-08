@@ -1,4 +1,5 @@
 import type { Pt, VisualSpec } from "../types";
+import { appearAmount } from "./appear";
 
 const INK = "#d5dde6";
 const PAPER = "#e8eef6";
@@ -43,12 +44,69 @@ interface Mote {
   hue: number;
 }
 
+interface Spark {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  max: number;
+  hue: number;
+  sat: number;
+  width: number;
+  tail: number;
+}
+
 let current: Loop | null = null;
 let ambientCanvas: HTMLCanvasElement | null = null;
 let ambientFrame = 0;
 let ambientLevel = 0;
+let ambientEnergy = 0;
+let ambientAwake = false;
 let ambientStopped = true;
 let motes: Mote[] = [];
+let sparks: Spark[] = [];
+let sparkBudget = 0;
+let sparkHeat = 0;
+let sustain = 0;
+let ringSpin = 0;
+let solidBudget = 0;
+let solids: Solid[] = [];
+let ambientTempo = 0;
+let ambientSince = 0;
+let ambientStamp = 0;
+
+interface Solid {
+  kind: number;
+  x: number;
+  y: number;
+  size: number;
+  age: number;
+  span: number;
+  spin: number;
+  tilt: number;
+}
+
+type V3 = [number, number, number];
+
+const WIREFRAMES: { verts: V3[]; edges: [number, number][] }[] = [
+  {
+    verts: [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]],
+    edges: [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]],
+  },
+  {
+    verts: [[1, -0.45, 1], [1, -0.45, -1], [-1, -0.45, -1], [-1, -0.45, 1], [0, 1.15, 0]],
+    edges: [[0, 1], [1, 2], [2, 3], [3, 0], [0, 4], [1, 4], [2, 4], [3, 4]],
+  },
+  {
+    verts: [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]],
+    edges: [[0, 2], [0, 3], [0, 4], [0, 5], [1, 2], [1, 3], [1, 4], [1, 5], [2, 4], [2, 5], [3, 4], [3, 5]],
+  },
+  {
+    verts: [[1, 1, 1], [1, 1, -1], [1, -1, 1], [1, -1, -1], [-1, 1, 1], [-1, 1, -1], [-1, -1, 1], [-1, -1, -1]],
+    edges: [[0, 1], [0, 2], [0, 4], [1, 3], [1, 5], [2, 3], [2, 6], [3, 7], [4, 5], [4, 6], [5, 7], [6, 7]],
+  },
+];
 
 export function stopGraphics(): void {
   current?.stop();
@@ -2204,6 +2262,201 @@ function makeMote(width: number, height: number): Mote {
   };
 }
 
+function burstSpark(width: number, height: number, heat: number): void {
+  const x = width * (0.12 + Math.random() * 0.76);
+  const y = height * (0.12 + Math.random() * 0.76);
+  const rays = 5 + Math.floor(Math.random() * (3 + heat * 5));
+  const colorful = Math.random() < heat * 0.72;
+  let hue = 40;
+  let sat = 6;
+  if (colorful) {
+    const pick = Math.random();
+    if (pick < 0.34) hue = 46;
+    else if (pick < 0.67) hue = 8;
+    else hue = 212;
+    sat = 62 + Math.random() * 24;
+  }
+  const scale = 0.55 + heat * 1.15;
+  for (let ray = 0; ray < rays; ray += 1) {
+    const angle = (Math.PI * 2 * ray) / rays + Math.random() * 0.25;
+    const rayScale = scale * (0.55 + Math.random() * (0.5 + heat * 0.7));
+    const speed = (18 + Math.random() * 34) * rayScale;
+    const max = 0.38 + Math.random() * (0.28 + heat * 0.35);
+    sparks.push({
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      life: max,
+      max,
+      hue,
+      sat,
+      width: 0.7 + rayScale * 1.15,
+      tail: 0.028 + rayScale * 0.045,
+    });
+  }
+}
+
+function turnPoint(point: V3, tilt: number, spin: number): V3 {
+  const cy = Math.cos(spin);
+  const sy = Math.sin(spin);
+  const x1 = point[0] * cy + point[2] * sy;
+  const z1 = -point[0] * sy + point[2] * cy;
+  const cx = Math.cos(tilt);
+  const sx = Math.sin(tilt);
+  return [x1, point[1] * cx - z1 * sx, point[1] * sx + z1 * cx];
+}
+
+function projectPoint(point: V3, x: number, y: number, size: number): { x: number; y: number } {
+  const depth = 3.4;
+  const scale = size / (point[2] + depth);
+  return { x: x + point[0] * scale, y: y - point[1] * scale };
+}
+
+function spawnSolid(width: number, height: number): void {
+  const inside = Math.random() < 0.42;
+  const cx = width * 0.5;
+  const cy = height * 0.42;
+  const reach = Math.min(width, height) * 0.2;
+  let x = cx;
+  let y = cy;
+  let size = 40 + Math.random() * 28;
+  if (inside) {
+    const angle = Math.random() * Math.PI * 2;
+    const dist = Math.random() * reach * 0.72;
+    x = cx + Math.cos(angle) * dist;
+    y = cy + Math.sin(angle) * dist;
+  } else {
+    const edge = Math.floor(Math.random() * 4);
+    if (edge === 0) {
+      x = width * (0.08 + Math.random() * 0.84);
+      y = height * (0.05 + Math.random() * 0.12);
+    } else if (edge === 1) {
+      x = width * (0.84 + Math.random() * 0.1);
+      y = height * (0.14 + Math.random() * 0.72);
+    } else if (edge === 2) {
+      x = width * (0.08 + Math.random() * 0.84);
+      y = height * (0.8 + Math.random() * 0.12);
+    } else {
+      x = width * (0.05 + Math.random() * 0.1);
+      y = height * (0.14 + Math.random() * 0.72);
+    }
+    size = 64 + Math.random() * 52;
+  }
+  solids.push({
+    kind: Math.floor(Math.random() * WIREFRAMES.length),
+    x,
+    y,
+    size,
+    age: 0,
+    span: 10 + Math.random() * 6,
+    spin: Math.random() * Math.PI * 2,
+    tilt: 0.4 + Math.random() * 1.2,
+  });
+}
+
+function drawMomentumRings(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  presence: number,
+  heat: number,
+  held: number,
+  spin: number,
+  still: boolean,
+): void {
+  const bright = Math.min(1, Math.max(0, heat));
+  const red = Math.round(186 + (255 - 186) * bright);
+  const green = Math.round(214 + (255 - 214) * bright);
+  const alpha = 0.12 + bright * 0.66;
+  const glow = Math.max(0, (bright - 0.4) / 0.6);
+  const paint = (rad: number, local: number) => {
+    ctx.save();
+    ctx.strokeStyle = `rgb(${red}, ${green}, 255)`;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.shadowColor = `rgba(255, 255, 255, ${0.25 + glow * 0.6})`;
+    ctx.lineWidth = 1.15 + glow * 0.35;
+    ctx.shadowBlur = glow > 0.03 ? 4 + glow * 14 : 0;
+    ctx.globalAlpha = presence * local;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.stroke();
+    if (held >= 0.05 && !still) {
+      const teeth = 14;
+      const trails = 1 + Math.round(held * 4);
+      const bite = 0.07 + held * 0.09;
+      const jut = rad * (0.045 + held * 0.11);
+      for (let trail = trails; trail >= 0; trail -= 1) {
+        const lead = trail === 0;
+        const fade = lead ? 1 : (1 - trail / (trails + 1)) ** 1.15 * 0.7;
+        const lag = trail * (0.045 + held * 0.09);
+        ctx.globalAlpha = presence * local * Math.min(1, held * 1.15) * fade;
+        ctx.shadowBlur = lead ? glow * 3 : 2;
+        ctx.lineWidth = lead ? 1.2 : 1.45;
+        ctx.beginPath();
+        for (let index = 0; index < teeth; index += 1) {
+          const angle = spin + (index / teeth) * Math.PI * 2 - lag;
+          const spread = bite * (lead ? 0.34 : 0.5 + trail * 0.04);
+          const inner = rad - jut * 0.02;
+          const outer = rad + jut * (lead ? 1 : 0.62);
+          ctx.moveTo(cx + Math.cos(angle - spread * 0.45) * inner, cy + Math.sin(angle - spread * 0.45) * inner);
+          ctx.lineTo(cx + Math.cos(angle) * outer, cy + Math.sin(angle) * outer);
+          ctx.lineTo(cx + Math.cos(angle + spread) * inner, cy + Math.sin(angle + spread) * inner);
+        }
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  };
+  paint(radius, alpha);
+  paint(radius * 1.35, alpha * 0.62);
+}
+
+function drawSolids(
+  ctx: CanvasRenderingContext2D,
+  presence: number,
+  held: number,
+  dt: number,
+  still: boolean,
+): void {
+  const keep: Solid[] = [];
+  for (const solid of solids) {
+    solid.age += dt;
+    if (solid.age >= solid.span) continue;
+    const life = Math.sin((solid.age / solid.span) * Math.PI);
+    const alpha = life * Math.min(1, 0.2 + held * 0.85) * presence;
+    const model = WIREFRAMES[solid.kind];
+    if (!model || alpha < 0.008) {
+      keep.push(solid);
+      continue;
+    }
+    const angle = still ? solid.spin : solid.spin + solid.age * 0.45;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = "rgb(244, 248, 255)";
+    ctx.lineWidth = 1.15;
+    ctx.lineJoin = "round";
+    ctx.shadowColor = "rgba(255, 255, 255, 0.55)";
+    ctx.shadowBlur = held > 0.35 ? 2 + held * 2.5 : 0;
+    ctx.beginPath();
+    for (const [from, to] of model.edges) {
+      const start = model.verts[from];
+      const end = model.verts[to];
+      if (!start || !end) continue;
+      const a = projectPoint(turnPoint(start, solid.tilt, angle), solid.x, solid.y, solid.size);
+      const b = projectPoint(turnPoint(end, solid.tilt, angle), solid.x, solid.y, solid.size);
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+    }
+    ctx.stroke();
+    ctx.restore();
+    keep.push(solid);
+  }
+  solids = keep;
+}
+
 function paintAmbient(now: number): void {
   const canvas = ambientCanvas;
   if (!canvas) return;
@@ -2220,42 +2473,124 @@ function paintAmbient(now: number): void {
   if (!ctx) return;
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   ctx.clearRect(0, 0, width, height);
-  const wash = ctx.createRadialGradient(width * 0.5, 0, 8, width * 0.5, height * 0.15, Math.max(width, height) * 0.75);
-  wash.addColorStop(0, `rgba(90, 150, 210, ${Math.min(0.2, 0.025 + ambientLevel * 0.012)})`);
-  wash.addColorStop(1, "rgba(0, 0, 0, 0)");
-  ctx.fillStyle = wash;
-  ctx.fillRect(0, 0, width, height);
   const still = prefersStill();
-  for (const mote of motes) {
-    if (!still) {
-      mote.y -= mote.v * (0.6 + ambientLevel * 0.08);
-      mote.x += Math.sin(now / 900 + mote.hue) * 0.18;
-      if (mote.y < -8) {
-        mote.y = height + 8;
-        mote.x = Math.random() * width;
-      }
+  const later = ambientLevel >= 2;
+  const dt = ambientStamp === 0 ? 0.016 : Math.min(0.05, (now - ambientStamp) / 1000);
+  ambientStamp = now;
+  const elapsed = ambientSince === 0 ? 0 : (now - ambientSince) / 1000;
+  const presence = appearAmount(elapsed);
+  if (!still) {
+    const heatRising = ambientTempo > sparkHeat;
+    sparkHeat += (ambientTempo - sparkHeat) * (1 - Math.exp(-dt / (heatRising ? 8 : 3)));
+    const hot = Math.max(0, (sparkHeat - 0.58) / 0.42);
+    const sustainRising = hot > sustain;
+    sustain += (hot - sustain) * (1 - Math.exp(-dt / (sustainRising ? 16 : 5.5)));
+    ringSpin += dt * (0.1 + sustain * 1.25);
+    solidBudget += sustain * dt * 0.32;
+    while (solidBudget >= 1 && solids.length < 6) {
+      spawnSolid(width, height);
+      solidBudget -= 1;
     }
-    ctx.fillStyle = `hsla(${mote.hue}, 75%, 74%, ${0.12 + ambientLevel * 0.025})`;
-    ctx.beginPath();
-    ctx.arc(mote.x, mote.y, mote.r, 0, Math.PI * 2);
-    ctx.fill();
   }
+  ctx.save();
+  ctx.globalAlpha = presence;
+  if (later) {
+    const wash = ctx.createRadialGradient(width * 0.5, 0, 8, width * 0.5, height * 0.15, Math.max(width, height) * 0.75);
+    wash.addColorStop(0, `rgba(90, 150, 210, ${Math.min(0.22, 0.02 + ambientEnergy * 0.08 + ambientLevel * 0.006)})`);
+    wash.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = wash;
+    ctx.fillRect(0, 0, width, height);
+    const drift = 0.35 + ambientEnergy * 1.35;
+    for (const mote of motes) {
+      if (!still) {
+        mote.y -= mote.v * drift;
+        mote.x += Math.sin(now / 900 + mote.hue) * (0.12 + ambientEnergy * 0.2);
+        if (mote.y < -8) {
+          mote.y = height + 8;
+          mote.x = Math.random() * width;
+        }
+      }
+      ctx.fillStyle = `hsla(${mote.hue}, 70%, 76%, ${0.08 + ambientEnergy * 0.22})`;
+      ctx.beginPath();
+      ctx.arc(mote.x, mote.y, mote.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (!still) {
+    const rate = presence * (0.12 + sparkHeat * 1.05);
+    sparkBudget += rate * dt;
+    while (sparkBudget >= 1 && sparks.length < 180) {
+      burstSpark(width, height, sparkHeat);
+      sparkBudget -= 1;
+    }
+    const keep: Spark[] = [];
+    for (const spark of sparks) {
+      spark.life -= dt;
+      if (spark.life <= 0) continue;
+      spark.x += spark.vx * dt;
+      spark.y += spark.vy * dt;
+      spark.vx *= 0.985;
+      spark.vy *= 0.985;
+      const alpha = (spark.life / spark.max) * 0.8;
+      const light = spark.sat < 20 ? 94 : 70;
+      ctx.strokeStyle = `hsla(${spark.hue}, ${spark.sat}%, ${light}%, ${alpha})`;
+      ctx.lineWidth = spark.width;
+      ctx.beginPath();
+      ctx.moveTo(spark.x, spark.y);
+      ctx.lineTo(spark.x - spark.vx * spark.tail, spark.y - spark.vy * spark.tail);
+      ctx.stroke();
+      keep.push(spark);
+    }
+    sparks = keep;
+  }
+  ctx.restore();
+  const breathe = still ? 0.5 : 0.5 + 0.5 * Math.sin(now / 1400);
+  const radius = Math.min(width, height) * (0.16 + breathe * 0.035 + sparkHeat * 0.03);
+  drawMomentumRings(
+    ctx,
+    width * 0.5,
+    height * 0.42,
+    radius,
+    presence,
+    sparkHeat,
+    sustain,
+    ringSpin,
+    still,
+  );
+  drawSolids(ctx, presence, sustain, still ? 0 : dt, still);
 }
 
-export function syncAmbient(level: number): void {
+export function syncAmbient(level: number, driveEnergy = 0, awake = false, driveTempo = 0): void {
   ambientLevel = level;
-  if (level < 2) {
+  ambientEnergy = Math.min(1, Math.max(0, driveEnergy));
+  ambientTempo = Math.min(1, Math.max(0, driveTempo));
+  ambientAwake = awake;
+  if (!ambientAwake) {
     ambientStopped = true;
     cancelAnimationFrame(ambientFrame);
     ambientCanvas?.remove();
     ambientCanvas = null;
     motes = [];
+    sparks = [];
+    sparkBudget = 0;
+    sparkHeat = 0;
+    sustain = 0;
+    ringSpin = 0;
+    solidBudget = 0;
+    solids = [];
+    ambientTempo = 0;
+    ambientSince = 0;
+    ambientStamp = 0;
     return;
   }
   const width = window.innerWidth || 1;
   const height = window.innerHeight || 1;
-  const count = 8 + level * 4;
+  const count = level >= 2 ? Math.round(6 + ambientEnergy * 20 + Math.max(0, level - 1) * 2) : 0;
+  if (level >= 2) {
+    sparks = [];
+    sparkBudget = 0;
+  }
   if (!ambientCanvas) {
+    ambientSince = performance.now();
     ambientCanvas = document.createElement("canvas");
     ambientCanvas.className = "ambient";
     ambientCanvas.setAttribute("aria-hidden", "true");
@@ -2269,6 +2604,7 @@ export function syncAmbient(level: number): void {
     };
     ambientFrame = requestAnimationFrame(loop);
   }
+  if (count === 0) motes = [];
   while (motes.length < count) motes.push(makeMote(width, height));
   if (motes.length > count) motes.length = count;
 }

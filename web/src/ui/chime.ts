@@ -11,6 +11,10 @@ function readMuted(): boolean {
   }
 }
 
+export function isMuted(): boolean {
+  return muted;
+}
+
 /** Flip the unlock chime off or on. The choice sticks in this browser. */
 export function toggleMute(): boolean {
   muted = !muted;
@@ -20,6 +24,11 @@ export function toggleMute(): boolean {
     /* the in-memory flag still applies for this tab */
   }
   return muted;
+}
+
+/** One audio context for the chime and the session bed. */
+export function sharedContext(): AudioContext | null {
+  return context();
 }
 
 function context(): AudioContext | null {

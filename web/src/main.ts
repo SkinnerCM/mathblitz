@@ -11,19 +11,19 @@ import {
   type Op,
 } from "./generators";
 import { mulberry32, type Rng } from "./rng";
-import { applyResult, freshProgress, highestUnlocked, TIERS, type Progress, type Tier } from "./state/progression";
+import { applyResult, freshProgress, highestUnlocked, tierById, tierIsOpen, TIERS, unlockedTiers, withFullUnlock, type Progress, type Tier } from "./state/progression";
 import { clearProgress, keepSavedProgress, loadProgress, saveProgress } from "./state/storage";
 import type { Problem, TierId } from "./types";
-import { playConfirmTone, playUnlockChime, toggleMute } from "./ui/chime";
+import { isMuted, playConfirmTone, playUnlockChime, toggleMute } from "./ui/chime";
 import { syncAmbient } from "./ui/motion";
+import { noteAnswer, paceNow, tickPace } from "./ui/pace";
+import { resumeSound, setSound, setSoundMuted } from "./ui/soundscape";
 import { loadKatex, mountMath } from "./ui/tex";
 import { renderVisual } from "./ui/visuals";
 
 const rng: Rng = createRng();
 let progress: Progress = loadProgress();
 let testMode = false;
-const FIRST_SECRET_SCORE = TIERS[1].minScore;
-const FULL_UNLOCK_SCORE = TIERS[TIERS.length - 1].minScore;
 
 const scroll = must<HTMLElement>("#scroll");
 const stage = must<HTMLElement>("#stage");
@@ -34,6 +34,7 @@ const input = must<HTMLInputElement>("#cmd");
 const shapeAsk = must<HTMLElement>("#shape-ask");
 const answerGrid = must<HTMLElement>("#answer-grid");
 const choicesHost = must<HTMLElement>("#choices");
+const muteButton = must<HTMLButtonElement>("#mute");
 
 interface PlayContext {
   tierId: TierId;
@@ -303,7 +304,7 @@ function setChoices(choices: { label: string; submit: string }[]): void {
 }
 
 function secretsRevealed(): boolean {
-  return progress.highWater >= FIRST_SECRET_SCORE;
+  return unlockedTiers(progress).length > 1;
 }
 
 function renderChrome(): void {
@@ -326,8 +327,34 @@ function renderChrome(): void {
   if (document.body.classList.contains("is-secret")) classes.push("is-secret");
   if (document.body.classList.contains("is-right")) classes.push("is-right");
   if (document.body.classList.contains("is-wrong")) classes.push("is-wrong");
+  if (paceNow().awake) classes.push("is-awake");
   document.body.className = classes.join(" ");
-  syncAmbient(tier.level);
+  followPace();
+}
+
+function playingTierId(): Tier["id"] {
+  if (phase.type === "answer" || phase.type === "feedback") return phase.problem.tierId;
+  if (phase.type === "secret") return phase.tier.id;
+  return highestUnlocked(progress).id;
+}
+
+function playingLevel(): number {
+  return tierById(playingTierId()).level;
+}
+
+function followPace(): void {
+  const state = tickPace(performance.now());
+  document.body.classList.toggle("is-awake", state.awake);
+  const level = playingLevel();
+  syncAmbient(level, state.energy, state.bloom, state.tempo);
+  setSound(state.energy, state.bloom, level, state.tempo);
+  syncMuteButton();
+}
+
+function syncMuteButton(): void {
+  const quiet = isMuted();
+  muteButton.textContent = quiet ? "quiet" : "sound";
+  muteButton.setAttribute("aria-pressed", quiet ? "true" : "false");
 }
 
 function openAsNewPlayer(): void {
@@ -361,10 +388,7 @@ function setTestTag(on: boolean): void {
 function enterTestMode(): void {
   testMode = true;
   keepSavedProgress();
-  progress = {
-    score: Math.max(progress.score, FULL_UNLOCK_SCORE),
-    highWater: Math.max(progress.highWater, FULL_UNLOCK_SCORE),
-  };
+  progress = withFullUnlock(progress);
   renderChrome();
   setTestTag(true);
   replaceQuery((params) => {
@@ -404,10 +428,7 @@ function consumeSessionQuery(): void {
 }
 
 function applyFullUnlock(): void {
-  progress = {
-    score: Math.max(progress.score, FULL_UNLOCK_SCORE),
-    highWater: Math.max(progress.highWater, FULL_UNLOCK_SCORE),
-  };
+  progress = withFullUnlock(progress);
   saveProgress(progress);
   renderChrome();
 }
@@ -448,7 +469,7 @@ function menuChoices(): { label: string; submit: string }[] {
     { label: "Division", submit: "4" },
   ];
   TIERS.slice(1).forEach((tier, index) => {
-    if (progress.highWater >= tier.minScore) choices.push({ label: tier.title, submit: String(index + 5) });
+    if (tierIsOpen(progress, tier)) choices.push({ label: tier.title, submit: String(index + 5) });
   });
   return choices;
 }
@@ -461,7 +482,8 @@ function menuText(): string {
     const tier = highestUnlocked(progress);
     lines.push(`Tier ${tier.level}: ${tier.title}`);
   }
-  lines.push("A wrong answer costs 100 points.");
+  lines.push("A wrong answer costs the same as a correct one. Arithmetic is 100, and each later topic doubles that.");
+  lines.push("The next topic opens only after you have solved enough of the one before it.");
   lines.push("");
   lines.push("Enter a number, Q to quit, or RESET to clear your score.");
   return lines.join("\n");
@@ -659,7 +681,8 @@ function startPlay(ctx: PlayContext, problem = makeProblem(ctx.tierId, rng, ctx.
 }
 
 function award(correct: boolean): ReturnType<typeof applyResult>["unlocked"] {
-  const result = applyResult(progress, correct);
+  noteAnswer(correct, playingLevel(), performance.now());
+  const result = applyResult(progress, correct, playingTierId());
   progress = result.progress;
   saveProgress(progress);
   renderChrome();
@@ -731,7 +754,7 @@ function handleMenu(raw: string): void {
   if (n === 3) return askDigits("mul");
   if (n === 4) return askDividend();
   const tier = TIERS[n - 4];
-  if (!tier || n < 5 || progress.highWater < tier.minScore) {
+  if (!tier || n < 5 || !tierIsOpen(progress, tier)) {
     showMenu("Please enter a menu number, Q to quit, or RESET.");
     return;
   }
@@ -995,6 +1018,7 @@ function syncAnswerCaret(): void {
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
+  resumeSound();
   if (glowLock) {
     input.value = "";
     syncAnswerCaret();
@@ -1079,7 +1103,18 @@ document.addEventListener("keydown", (event) => {
   if (!empty) return;
   event.preventDefault();
   toggleMute();
+  setSoundMuted();
+  syncMuteButton();
 }, true);
+
+muteButton.addEventListener("click", () => {
+  resumeSound();
+  toggleMute();
+  setSoundMuted();
+  syncMuteButton();
+});
+
+window.setInterval(followPace, 250);
 
 consumeSessionQuery();
 renderChrome();
