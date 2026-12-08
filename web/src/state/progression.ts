@@ -13,6 +13,8 @@ export interface Tier {
 export interface Progress {
   score: number;
   highWater: number;
+  /** Correct answers on each topic. A later topic stays locked until the one before it has enough of these. */
+  solved: Partial<Record<TierId, number>>;
 }
 
 export interface Scored {
@@ -21,25 +23,53 @@ export interface Scored {
   unlocked: Tier[];
 }
 
-export const TIERS: readonly Tier[] = [
-  { id: "arithmetic", level: 1, title: "Arithmetic", minScore: 0, summary: "Addition, subtraction, multiplication, and division." },
-  { id: "roots", level: 2, title: "Roots & Exponents", minScore: 400, summary: "Square roots, cube roots, and integer powers." },
-  { id: "pre-algebra", level: 3, title: "Pre-algebra", minScore: 800, summary: "Evaluate, combine like terms, and one-step equations." },
-  { id: "algebra-1", level: 4, title: "Algebra 1", minScore: 1300, summary: "Linear equations, slope, and function values." },
-  { id: "algebra-2", level: 5, title: "Algebra 2", minScore: 1800, summary: "Quadratics, logarithms, and exponent rules." },
-  { id: "geometry", level: 6, title: "Geometry", minScore: 2400, summary: "Area, perimeter, circles, and right triangles." },
-  { id: "trigonometry", level: 7, title: "Trigonometry", minScore: 3000, summary: "Special angles and right-triangle ratios." },
-  { id: "precalculus", level: 8, title: "Pre-calculus", minScore: 3700, summary: "Sequences, composition, and average rate of change." },
-  { id: "calculus", level: 9, title: "Calculus", minScore: 4500, summary: "Derivatives, integrals, limits, and series." },
-  { id: "linear-algebra", level: 10, title: "Linear Algebra", minScore: 5400, summary: "Matrices, determinants, and vectors." },
-  { id: "multivariable", level: 11, title: "Multivariable Calculus", minScore: 6400, summary: "Partial derivatives, gradients, limits, and multiple integrals." },
-  { id: "vector-calculus", level: 12, title: "Vector Calculus", minScore: 7500, summary: "Normals, divergence, curl, and line integrals." },
-  { id: "differential-equations", level: 13, title: "Differential Equations", minScore: 8700, summary: "First-order ODEs, characteristic roots, and slope fields." },
-  { id: "probability", level: 14, title: "Probability", minScore: 10000, summary: "Counting, conditional probability, and expectation." },
+const TOPIC_BASE: readonly Omit<Tier, "minScore">[] = [
+  { id: "arithmetic", level: 1, title: "Arithmetic", summary: "Addition, subtraction, multiplication, and division." },
+  { id: "roots", level: 2, title: "Roots & Exponents", summary: "Square roots, cube roots, and integer powers." },
+  { id: "pre-algebra", level: 3, title: "Pre-algebra", summary: "Evaluate, combine like terms, and one-step equations." },
+  { id: "algebra-1", level: 4, title: "Algebra 1", summary: "Linear equations, slope, and function values." },
+  { id: "algebra-2", level: 5, title: "Algebra 2", summary: "Quadratics, logarithms, and exponent rules." },
+  { id: "geometry", level: 6, title: "Geometry", summary: "Area, perimeter, circles, and right triangles." },
+  { id: "trigonometry", level: 7, title: "Trigonometry", summary: "Special angles and right-triangle ratios." },
+  { id: "precalculus", level: 8, title: "Pre-calculus", summary: "Sequences, composition, and average rate of change." },
+  { id: "calculus", level: 9, title: "Calculus", summary: "Derivatives, integrals, limits, and series." },
+  { id: "linear-algebra", level: 10, title: "Linear Algebra", summary: "Matrices, determinants, and vectors." },
+  { id: "multivariable", level: 11, title: "Multivariable Calculus", summary: "Partial derivatives, gradients, limits, and multiple integrals." },
+  { id: "vector-calculus", level: 12, title: "Vector Calculus", summary: "Normals, divergence, curl, and line integrals." },
+  { id: "differential-equations", level: 13, title: "Differential Equations", summary: "First-order ODEs, characteristic roots, and slope fields." },
+  { id: "probability", level: 14, title: "Probability", summary: "Counting, conditional probability, and expectation." },
 ];
 
+/** Arithmetic stays at 100. Each later topic is worth double the one before it. */
+export function pointsFor(level: number): number {
+  const step = Math.min(TOPIC_BASE.length, Math.max(1, Math.round(level)));
+  return SCORE_STEP * 2 ** (step - 1);
+}
+
+/**
+ * Correct answers required on this topic before the next one may open.
+ * Arithmetic asks for six, so the session can wake on the third correct answer
+ * and Roots & Exponents waits for three more. After that, each topic asks for two more than the last.
+ */
+export function clearsToAdvance(level: number): number {
+  const step = Math.min(TOPIC_BASE.length - 1, Math.max(1, Math.round(level)));
+  if (step === 1) return 6;
+  return 4 + 2 * (step - 1);
+}
+
+function withThresholds(): Tier[] {
+  let score = 0;
+  return TOPIC_BASE.map((topic) => {
+    const tier: Tier = { ...topic, minScore: score };
+    if (topic.level < TOPIC_BASE.length) score += pointsFor(topic.level) * clearsToAdvance(topic.level);
+    return tier;
+  });
+}
+
+export const TIERS: readonly Tier[] = withThresholds();
+
 export function freshProgress(): Progress {
-  return { score: 0, highWater: 0 };
+  return { score: 0, highWater: 0, solved: {} };
 }
 
 export function tierById(id: TierId): Tier {
@@ -48,24 +78,71 @@ export function tierById(id: TierId): Tier {
   return tier;
 }
 
-/** Tier 1 is always open. Later tiers open from the best score, not the current score. */
-export function unlockedTiers(highWater: number): Tier[] {
-  const best = Number.isFinite(highWater) ? highWater : 0;
-  return TIERS.filter((tier) => tier.level === 1 || best >= tier.minScore);
+function solvedCount(progress: Progress, id: TierId): number {
+  const value = progress.solved?.[id] ?? 0;
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.trunc(value));
+}
+
+function scoreOf(value: number): number {
+  return Number.isFinite(value) ? value : 0;
+}
+
+/** Tier 1 is always open. Each later tier needs the previous topic's solves and the best-score bar. */
+export function tierIsOpen(progress: Progress, tier: Tier): boolean {
+  if (tier.level === 1) return true;
+  const prev = TIERS[tier.level - 2];
+  if (!prev || !tierIsOpen(progress, prev)) return false;
+  const proved = solvedCount(progress, prev.id) >= clearsToAdvance(prev.level);
+  return proved && scoreOf(progress.highWater) >= tier.minScore;
+}
+
+export function unlockedTiers(progress: Progress): Tier[] {
+  return TIERS.filter((tier) => tierIsOpen(progress, tier));
 }
 
 export function highestUnlocked(progress: Progress): Tier {
-  const open = unlockedTiers(progress.highWater);
+  const open = unlockedTiers(progress);
   return open[open.length - 1] ?? TIERS[0];
 }
 
-export function applyResult(progress: Progress, correct: boolean): Scored {
-  const prevScore = Number.isFinite(progress.score) ? progress.score : 0;
-  const prevHigh = Number.isFinite(progress.highWater) ? progress.highWater : 0;
-  const delta = correct ? SCORE_STEP : -SCORE_STEP;
+function copySolved(solved: Progress["solved"] | undefined): Progress["solved"] {
+  const next: Progress["solved"] = {};
+  if (!solved) return next;
+  for (const tier of TIERS) {
+    const count = solvedCount({ score: 0, highWater: 0, solved }, tier.id);
+    if (count > 0) next[tier.id] = count;
+  }
+  return next;
+}
+
+export function applyResult(progress: Progress, correct: boolean, tierId: TierId): Scored {
+  const tier = tierById(tierId);
+  const prevScore = scoreOf(progress.score);
+  const prevHigh = scoreOf(progress.highWater);
+  const delta = (correct ? 1 : -1) * pointsFor(tier.level);
   const score = prevScore + delta;
   const highWater = Math.max(prevHigh, score);
-  const before = new Set(unlockedTiers(prevHigh).map((tier) => tier.id));
-  const unlocked = unlockedTiers(highWater).filter((tier) => !before.has(tier.id));
-  return { progress: { score, highWater }, delta, unlocked };
+  const solved = copySolved(progress.solved);
+  if (correct) solved[tier.id] = solvedCount(progress, tier.id) + 1;
+  const next: Progress = { score, highWater, solved };
+  const before = new Set(unlockedTiers(progress).map((item) => item.id));
+  const unlocked = unlockedTiers(next).filter((item) => !before.has(item.id));
+  return { progress: next, delta, unlocked };
+}
+
+/** Open every topic. Used by test mode and the unlock-all command. */
+export function withFullUnlock(progress: Progress): Progress {
+  const solved = copySolved(progress.solved);
+  for (const tier of TIERS) {
+    if (tier.level < TIERS.length) {
+      solved[tier.id] = Math.max(solved[tier.id] ?? 0, clearsToAdvance(tier.level));
+    }
+  }
+  const top = TIERS[TIERS.length - 1]?.minScore ?? 0;
+  return {
+    score: Math.max(scoreOf(progress.score), top),
+    highWater: Math.max(scoreOf(progress.highWater), top),
+    solved,
+  };
 }

@@ -2,7 +2,7 @@
 
 This file is for developers and contains spoilers. Players should start with the [root README](../README.md).
 
-The game starts as a plain black terminal prompt. You pick addition, subtraction, multiplication, or division and a number of digits. As your best score climbs, harder topics unlock, and each one looks better than the last.
+The game starts as a plain black terminal prompt. You pick addition, subtraction, multiplication, or division and a number of digits. Harder topics unlock only after you have solved enough of the topic before them, and each one is worth more than the last.
 
 The original Python game stays in the repository root. This folder does not replace it.
 
@@ -24,8 +24,8 @@ Open the URL Vite prints. `npm run build` writes a static site to `web/dist`. `n
 
 ## Rules
 
-- A correct answer scores +100. A wrong answer scores -100. Input that isn't an answer (empty, a malformed number, an unlisted choice, or an incomplete matrix) does not change the score.
-- Topics unlock from your best score and stay unlocked if the current score drops. The first time you cross a threshold, a chime plays and you're asked whether to jump straight into the new topic (Y or N).
+- Arithmetic scores +100. Each later topic is worth double the one before it, and a wrong answer costs the same amount on that topic. Input that isn't an answer (empty, a malformed number, an unlisted choice, or an incomplete matrix) does not change the score.
+- A topic stays locked until two things are true: your best score has reached its bar, and you have enough correct answers on the topic just before it. Six correct arithmetic answers open Roots & Exponents. The music can start on the third. Six correct roots answers open Pre-algebra, and each topic after that asks for two more than the one before it. Topics stay unlocked if the current score drops. The first time one opens, a chime plays and you're asked whether to jump straight into it (Y or N). Grinding arithmetic cannot open Algebra 1 or anything after it.
 - At the menu, 1–4 are the four operations. 5–17 are the later topics once they unlock. Q quits. RESET twice clears the saved score.
 - Arithmetic (topics 1–4) shows text feedback. Press Enter to continue or B for the menu.
 - From topic 5 up there is no feedback text. A right answer glows green, plays a soft tone, and moves to the next problem. A wrong answer glows red and you try the same problem again. B or Esc on an empty answer returns to the menu. M on an empty answer mutes the sounds.
@@ -35,26 +35,26 @@ Open the URL Vite prints. `npm run build` writes a static site to `web/dist`. `n
 
 ## Topics
 
-| Best score | Topic | What you practice |
-| --- | --- | --- |
-| 0 | Arithmetic | Add, subtract, multiply, divide |
-| 400 | Roots & Exponents | Roots and integer powers |
-| 800 | Pre-algebra | Evaluate, combine, one-step equations |
-| 1300 | Algebra 1 | Linear equations, slope, functions |
-| 1800 | Algebra 2 | Quadratics, logs, exponent rules |
-| 2400 | Geometry | Area, circles, right triangles |
-| 3000 | Trigonometry | Special angles and ratios |
-| 3700 | Pre-calculus | Sequences, composition, rates |
-| 4500 | Calculus | Derivatives, integrals, limits, and series |
-| 5400 | Linear Algebra | Determinants, dot products, matrices |
-| 6400 | Multivariable Calculus | Partials, gradients, limits, multiple integrals |
-| 7500 | Vector Calculus | Normals, divergence, curl, line integrals |
-| 8700 | Differential Equations | First-order ODEs, roots, slope fields |
-| 10000 | Probability | Counting, conditional probability, expectation |
+| Best score | Correct on the previous topic | Points | Topic | What you practice |
+| --- | --- | --- | --- | --- |
+| 0 | — | 100 | Arithmetic | Add, subtract, multiply, divide |
+| 600 | 6 arithmetic | 200 | Roots & Exponents | Roots and integer powers |
+| 1,800 | 6 roots | 400 | Pre-algebra | Evaluate, combine, one-step equations |
+| 5,000 | 8 pre-algebra | 800 | Algebra 1 | Linear equations, slope, functions |
+| 13,000 | 10 algebra 1 | 1,600 | Algebra 2 | Quadratics, logs, exponent rules |
+| 32,200 | 12 algebra 2 | 3,200 | Geometry | Area, circles, right triangles |
+| 77,000 | 14 geometry | 6,400 | Trigonometry | Special angles and ratios |
+| 179,400 | 16 trigonometry | 12,800 | Pre-calculus | Sequences, composition, rates |
+| 409,800 | 18 pre-calculus | 25,600 | Calculus | Derivatives, integrals, limits, and series |
+| 921,800 | 20 calculus | 51,200 | Linear Algebra | Determinants, dot products, matrices |
+| 2,048,200 | 22 linear algebra | 102,400 | Multivariable Calculus | Partials, gradients, limits, multiple integrals |
+| 4,505,800 | 24 multivariable | 204,800 | Vector Calculus | Normals, divergence, curl, line integrals |
+| 9,830,600 | 26 vector calculus | 409,600 | Differential Equations | First-order ODEs, roots, slope fields |
+| 21,299,400 | 28 differential equations | 819,200 | Probability | Counting, conditional probability, expectation |
 
 From topic 5 up, questions are typeset with KaTeX and each one has a figure that animates once and then holds still. The figures include plots, shapes, a unit circle, 3D vectors and matrices (three.js, loaded only when needed), surfaces, vector fields, slope fields, and distributions.
 
-Score and best score are stored in `localStorage` under `mathblitz.v1`.
+Score, best score, and correct answers per topic are stored in `localStorage` under `mathblitz.v1`. An older save keeps its score and starts the solve counts at zero, so skipped topics lock again until the topic before them is solved.
 
 ## Tests
 

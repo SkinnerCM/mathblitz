@@ -28,11 +28,12 @@ describe("tier generators", () => {
       "geometry", "trigonometry", "precalculus", "calculus", "linear-algebra",
       "multivariable", "vector-calculus", "differential-equations", "probability",
     ]);
-    expect(TIERS.map((tier) => tier.minScore)).toEqual([
-      0, 400, 800, 1300, 1800,
-      2400, 3000, 3700, 4500, 5400,
-      6400, 7500, 8700, 10000,
-    ]);
+    const scores = TIERS.map((tier) => tier.minScore);
+    expect(scores[0]).toBe(0);
+    expect(new Set(scores).size).toBe(TIERS.length);
+    for (let index = 1; index < scores.length; index += 1) {
+      expect(scores[index]).toBeGreaterThan(scores[index - 1] ?? 0);
+    }
   });
 
   it("keeps every tier deterministic with an injected RNG", () => {
