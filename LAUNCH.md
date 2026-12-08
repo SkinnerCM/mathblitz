@@ -24,7 +24,7 @@ Add `?seed=1` (any integer) for a repeatable problem sequence, for example http:
 
 ## GitHub Pages
 
-Visitors play the built site. They do not install Node. In the repo: Settings, Pages, Build and deployment, Source: GitHub Actions. A push to `main` runs `.github/workflows/pages.yml`, which runs `npm test` and `npm run build` in `web/` and deploys `web/dist`. The site URL is the one that workflow prints, in the form `https://<owner>.github.io/<repo>/`. Asset paths are relative (`base: "./"` in `web/vite.config.ts`), so the page works from that project URL.
+Visitors play the built site. They do not install Node. In the repo: Settings, Pages, Build and deployment, Source: GitHub Actions. A push to `main` runs `.github/workflows/deploy-pages.yml`, which runs `npm test` and `npm run build` in `web/` and deploys `web/dist`. The live site is https://skinnercm.github.io/mathblitz/ (the workflow also prints the Pages URL). Production asset paths use the Pages base (`/mathblitz/`, or `BASE_PATH` from configure-pages). The dev server still uses `base: "./"`.
 
 To listen on the LAN as well as localhost, start from `web/` with:
 
