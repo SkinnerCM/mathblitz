@@ -69,6 +69,8 @@ let sparks: Spark[] = [];
 let sparkBudget = 0;
 let sparkHeat = 0;
 let sustain = 0;
+/** Uncapped charge. It climbs only while the rings are already spinning hard. */
+let surge = 0;
 let ringSpin = 0;
 let solidBudget = 0;
 let solids: Solid[] = [];
@@ -80,11 +82,21 @@ interface Solid {
   kind: number;
   x: number;
   y: number;
+  vx: number;
+  vy: number;
   size: number;
   age: number;
   span: number;
   spin: number;
   tilt: number;
+  charge: number;
+}
+
+/** One full step of overdrive takes about thirty seconds of an already-high streak. There is no top. */
+export function stepSurge(current: number, blazing: boolean, dt: number): number {
+  if (dt <= 0) return current;
+  if (blazing) return current + dt / 30;
+  return current * Math.exp(-dt / 9);
 }
 
 type V3 = [number, number, number];
@@ -2313,7 +2325,7 @@ function projectPoint(point: V3, x: number, y: number, size: number): { x: numbe
   return { x: x + point[0] * scale, y: y - point[1] * scale };
 }
 
-function spawnSolid(width: number, height: number): void {
+function spawnSolid(width: number, height: number, charge: number): void {
   const inside = Math.random() < 0.42;
   const cx = width * 0.5;
   const cy = height * 0.42;
@@ -2343,15 +2355,21 @@ function spawnSolid(width: number, height: number): void {
     }
     size = 64 + Math.random() * 52;
   }
+  const away = Math.atan2(y - cy, x - cx);
+  const angle = Number.isFinite(away) && Math.hypot(x - cx, y - cy) > 8 ? away : Math.random() * Math.PI * 2;
+  const speed = charge > 0.2 ? 14 + charge * 46 : 0;
   solids.push({
     kind: Math.floor(Math.random() * WIREFRAMES.length),
     x,
     y,
+    vx: Math.cos(angle) * speed,
+    vy: Math.sin(angle) * speed,
     size,
     age: 0,
-    span: 10 + Math.random() * 6,
+    span: Math.max(6, 14 - Math.min(6, charge * 1.4)) + Math.random() * 4,
     spin: Math.random() * Math.PI * 2,
     tilt: 0.4 + Math.random() * 1.2,
+    charge,
   });
 }
 
@@ -2365,20 +2383,38 @@ function drawMomentumRings(
   held: number,
   spin: number,
   still: boolean,
+  overdrive: number,
 ): void {
   const bright = Math.min(1, Math.max(0, heat));
+  const flare = Math.max(0, overdrive);
   const red = Math.round(186 + (255 - 186) * bright);
   const green = Math.round(214 + (255 - 214) * bright);
-  const alpha = 0.12 + bright * 0.66;
+  const alpha = Math.min(1, 0.12 + bright * 0.66 + flare * 0.18);
   const glow = Math.max(0, (bright - 0.4) / 0.6);
   const paint = (rad: number, local: number) => {
     ctx.save();
-    ctx.strokeStyle = `rgb(${red}, ${green}, 255)`;
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
+    if (flare > 0.04) {
+      ctx.shadowBlur = 0;
+      const coats = [
+        { width: 10 + flare * 16, alpha: 0.05 + Math.min(0.22, flare * 0.07), color: "255, 176, 96" },
+        { width: 4 + flare * 7, alpha: 0.1 + Math.min(0.34, flare * 0.1), color: "255, 228, 186" },
+        { width: 1.6 + flare * 1.4, alpha: 0.22 + Math.min(0.5, flare * 0.14), color: "255, 252, 244" },
+      ];
+      for (const coat of coats) {
+        ctx.strokeStyle = `rgba(${coat.color}, 1)`;
+        ctx.globalAlpha = presence * coat.alpha;
+        ctx.lineWidth = coat.width;
+        ctx.beginPath();
+        ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    ctx.strokeStyle = `rgb(${red}, ${green}, 255)`;
     ctx.shadowColor = `rgba(255, 255, 255, ${0.25 + glow * 0.6})`;
-    ctx.lineWidth = 1.15 + glow * 0.35;
-    ctx.shadowBlur = glow > 0.03 ? 4 + glow * 14 : 0;
+    ctx.lineWidth = 1.15 + glow * 0.35 + Math.min(1.2, flare * 0.35);
+    ctx.shadowBlur = glow > 0.03 ? 4 + glow * 14 + flare * 10 : 0;
     ctx.globalAlpha = presence * local;
     ctx.beginPath();
     ctx.arc(cx, cy, rad, 0, Math.PI * 2);
@@ -2414,6 +2450,37 @@ function drawMomentumRings(
   paint(radius * 1.35, alpha * 0.62);
 }
 
+function strokeSolid(
+  ctx: CanvasRenderingContext2D,
+  solid: Solid,
+  scale: number,
+  alpha: number,
+  still: boolean,
+): void {
+  const model = WIREFRAMES[solid.kind];
+  if (!model || alpha < 0.008) return;
+  const angle = still ? solid.spin : solid.spin + solid.age * (0.45 + solid.charge * 0.85);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = "rgb(255, 250, 244)";
+  ctx.lineWidth = 1.15 + Math.min(2.4, solid.charge * 0.35);
+  ctx.lineJoin = "round";
+  ctx.shadowColor = "rgba(255, 236, 214, 0.8)";
+  ctx.shadowBlur = solid.charge > 0.35 ? 3 + solid.charge * 6 : 0;
+  ctx.beginPath();
+  for (const [from, to] of model.edges) {
+    const start = model.verts[from];
+    const end = model.verts[to];
+    if (!start || !end) continue;
+    const a = projectPoint(turnPoint(start, solid.tilt, angle), solid.x, solid.y, solid.size * scale);
+    const b = projectPoint(turnPoint(end, solid.tilt, angle), solid.x, solid.y, solid.size * scale);
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawSolids(
   ctx: CanvasRenderingContext2D,
   presence: number,
@@ -2424,34 +2491,20 @@ function drawSolids(
   const keep: Solid[] = [];
   for (const solid of solids) {
     solid.age += dt;
+    if (!still) {
+      solid.x += solid.vx * dt;
+      solid.y += solid.vy * dt;
+    }
     if (solid.age >= solid.span) continue;
     const life = Math.sin((solid.age / solid.span) * Math.PI);
-    const alpha = life * Math.min(1, 0.2 + held * 0.85) * presence;
-    const model = WIREFRAMES[solid.kind];
-    if (!model || alpha < 0.008) {
-      keep.push(solid);
-      continue;
+    const alpha = life * Math.min(1, 0.2 + held * 0.85 + solid.charge * 0.15) * presence;
+    const t = solid.age / solid.span;
+    const swell = 1 + t * t * solid.charge * 1.35;
+    strokeSolid(ctx, solid, swell, alpha, still);
+    if (solid.charge > 0.45 && t > 0.62) {
+      const burst = (t - 0.62) / 0.38;
+      strokeSolid(ctx, solid, swell * (1.5 + burst * (1.2 + solid.charge)), alpha * (1 - burst) * 0.65, still);
     }
-    const angle = still ? solid.spin : solid.spin + solid.age * 0.45;
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.strokeStyle = "rgb(244, 248, 255)";
-    ctx.lineWidth = 1.15;
-    ctx.lineJoin = "round";
-    ctx.shadowColor = "rgba(255, 255, 255, 0.55)";
-    ctx.shadowBlur = held > 0.35 ? 2 + held * 2.5 : 0;
-    ctx.beginPath();
-    for (const [from, to] of model.edges) {
-      const start = model.verts[from];
-      const end = model.verts[to];
-      if (!start || !end) continue;
-      const a = projectPoint(turnPoint(start, solid.tilt, angle), solid.x, solid.y, solid.size);
-      const b = projectPoint(turnPoint(end, solid.tilt, angle), solid.x, solid.y, solid.size);
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-    }
-    ctx.stroke();
-    ctx.restore();
     keep.push(solid);
   }
   solids = keep;
@@ -2485,10 +2538,13 @@ function paintAmbient(now: number): void {
     const hot = Math.max(0, (sparkHeat - 0.58) / 0.42);
     const sustainRising = hot > sustain;
     sustain += (hot - sustain) * (1 - Math.exp(-dt / (sustainRising ? 16 : 5.5)));
-    ringSpin += dt * (0.1 + sustain * 1.25);
-    solidBudget += sustain * dt * 0.32;
-    while (solidBudget >= 1 && solids.length < 6) {
-      spawnSolid(width, height);
+    const blazing = sustain > 0.55 && sparkHeat > 0.78;
+    surge = stepSurge(surge, blazing, dt);
+    ringSpin += dt * (0.1 + sustain * 1.25 + surge * 2.4);
+    solidBudget += (sustain * 0.32 + surge * 0.7) * dt;
+    const room = Math.min(18, 6 + Math.floor(surge * 3));
+    while (solidBudget >= 1 && solids.length < room) {
+      spawnSolid(width, height, surge);
       solidBudget -= 1;
     }
   }
@@ -2555,6 +2611,7 @@ function paintAmbient(now: number): void {
     sustain,
     ringSpin,
     still,
+    surge,
   );
   drawSolids(ctx, presence, sustain, still ? 0 : dt, still);
 }
@@ -2574,6 +2631,7 @@ export function syncAmbient(level: number, driveEnergy = 0, awake = false, drive
     sparkBudget = 0;
     sparkHeat = 0;
     sustain = 0;
+    surge = 0;
     ringSpin = 0;
     solidBudget = 0;
     solids = [];
