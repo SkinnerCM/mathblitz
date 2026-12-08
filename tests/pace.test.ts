@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeEach } from "vitest";
 
-import { noteAnswer, quickWindowMs, resetPace, tickPace } from "../web/src/ui/pace";
+import { fastGapMs, noteAnswer, paceTempo, quickWindowMs, resetPace, setPaceLoad, tickPace } from "../web/src/ui/pace";
 
 describe("pace", () => {
   beforeEach(() => {
@@ -10,6 +10,29 @@ describe("pace", () => {
   it("gives later topics a longer quick window", () => {
     expect(quickWindowMs(1)).toBe(3500);
     expect(quickWindowMs(14)).toBeGreaterThan(quickWindowMs(1));
+  });
+
+  it("lets a slower two-digit answer count as more pace than the same gap on one digit", () => {
+    const one = { tierId: "arithmetic" as const, op: "add" as const, digits: 1 };
+    const two = { tierId: "arithmetic" as const, op: "add" as const, digits: 2 };
+    const roots = { tierId: "roots" as const };
+    expect(fastGapMs(one)).toBe(700);
+    expect(fastGapMs(two)).toBeGreaterThan(fastGapMs(one));
+    expect(fastGapMs({ tierId: "arithmetic", op: "mul", digits: 2 })).toBeGreaterThan(fastGapMs(two));
+    expect(fastGapMs(roots)).toBeLessThan(fastGapMs(two));
+    expect(paceTempo(3200, two)).toBeGreaterThan(paceTempo(3200, one));
+    expect(paceTempo(3200, two)).toBeGreaterThan(paceTempo(3200, roots));
+  });
+
+  it("does not drain tempo while a two-digit answer is still a normal think", () => {
+    setPaceLoad({ tierId: "arithmetic", op: "add", digits: 2 });
+    noteAnswer(true, 1, 0);
+    let moving = noteAnswer(true, 1, 1800);
+    for (let now = 3600; now <= 9000; now += 1800) moving = noteAnswer(true, 1, now);
+    const peaked = moving.tempo;
+    let during = moving;
+    for (let now = 9200; now <= 11000; now += 250) during = tickPace(now);
+    expect(during.tempo).toBeGreaterThan(peaked * 0.9);
   });
 
   it("stays asleep until three quick correct answers", () => {

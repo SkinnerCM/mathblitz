@@ -16,7 +16,7 @@ import { clearProgress, keepSavedProgress, loadProgress, saveProgress } from "./
 import type { Problem, TierId } from "./types";
 import { isMuted, playConfirmTone, playUnlockChime, toggleMute } from "./ui/chime";
 import { syncAmbient } from "./ui/motion";
-import { noteAnswer, paceNow, tickPace } from "./ui/pace";
+import { noteAnswer, paceNow, setPaceLoad, tickPace } from "./ui/pace";
 import { resumeSound, setSound, setSoundMuted } from "./ui/soundscape";
 import { loadKatex, mountMath } from "./ui/tex";
 import { renderVisual } from "./ui/visuals";
@@ -345,7 +345,20 @@ function playingLevel(): number {
   return tierById(playingTierId()).level;
 }
 
+function syncPaceLoad(): void {
+  if (phase.type !== "answer" && phase.type !== "feedback") return;
+  const options = phase.ctx.arithmetic;
+  setPaceLoad({
+    tierId: phase.problem.tierId,
+    op: options?.op,
+    digits: options?.digits,
+    dividendDigits: options?.dividendDigits,
+    divisorDigits: options?.divisorDigits,
+  });
+}
+
 function followPace(): void {
+  syncPaceLoad();
   const state = tickPace(performance.now());
   document.body.classList.toggle("is-awake", state.awake);
   const level = playingLevel();
@@ -684,6 +697,7 @@ function startPlay(ctx: PlayContext, problem = makeProblem(ctx.tierId, rng, ctx.
 }
 
 function award(correct: boolean): ReturnType<typeof applyResult>["unlocked"] {
+  syncPaceLoad();
   noteAnswer(correct, playingLevel(), performance.now());
   const result = applyResult(progress, correct, playingTierId());
   progress = result.progress;
