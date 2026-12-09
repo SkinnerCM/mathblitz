@@ -2,10 +2,13 @@
  * Ambient evolution beds.
  *
  * The game leads with six Ionian loops: three in C major, then three in G
- * major. Each loop keeps cycling until the player's highest unlocked tier
+ * major. Each loop keeps repeating until the player's highest unlocked tier
  * crosses the next threshold, then a one-shot bridge leads into the next
- * loop on a downbeat. The earlier D-dorian piece stays exported for a later
- * choice or a later evolution and is not what the bed plays first.
+ * loop on a downbeat. Once the last loop is unlocked, the bed still arrives
+ * there, then returns to gleam on the next downbeat and stays. Gleam is home
+ * again, including when a later sitting starts with every loop already open.
+ * The earlier D-dorian piece stays exported for a later choice or a later
+ * evolution and is not what the bed plays first.
  *
  * Timing matches tools/render_evolutions.py: 80 BPM, 8-bar loops (24 s),
  * 2-bar bridges (6 s), mono 22050 Hz.
@@ -111,15 +114,32 @@ export interface EvolutionPlan {
 /**
  * `playingIndex` is the loop in the bed now, or null before the bed has started.
  * The first start does not wait and does not play a bridge.
+ * Before aurora is unlocked, the bed stays on the highest open loop.
+ * After that, a loop that is already past gleam still climbs to aurora, then
+ * the next downbeat returns to gleam with no bridge. Gleam then stays put,
+ * so a fully unlocked sitting begins there and does not settle on aurora.
  */
 export function scheduleEvolution(playingIndex: number | null, level: number): EvolutionPlan {
-  const index = evolutionIndexForLevel(level);
+  const unlocked = evolutionIndexForLevel(level);
   const playing = normalizePlaying(playingIndex);
-  if (playing === null || playing === index) {
-    return { index, bridgeIndex: null, waitForLoopEnd: false };
+  const last = EVOLUTIONS.length - 1;
+  const touring = unlocked === last;
+  if (playing === null || (touring && playing === 0)) {
+    return { index: touring ? 0 : unlocked, bridgeIndex: null, waitForLoopEnd: false };
   }
-  const bridgeIndex = index > playing ? index : null;
-  return { index, bridgeIndex, waitForLoopEnd: true };
+  if (touring) {
+    const returning = playing === last;
+    return {
+      index: returning ? 0 : last,
+      bridgeIndex: returning ? null : last,
+      waitForLoopEnd: true,
+    };
+  }
+  if (playing === unlocked) {
+    return { index: unlocked, bridgeIndex: null, waitForLoopEnd: false };
+  }
+  const bridgeIndex = unlocked > playing ? unlocked : null;
+  return { index: unlocked, bridgeIndex, waitForLoopEnd: true };
 }
 
 function normalizePlaying(playingIndex: number | null): number | null {
