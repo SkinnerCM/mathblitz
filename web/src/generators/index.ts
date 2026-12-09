@@ -18,6 +18,16 @@ import { makeVectorCalculus } from "./vectorCalculus";
 export type { ArithmeticOptions, Op } from "./arithmetic";
 export { validateArithmeticOptions, ADD_DIGIT_MAX, MUL_DIGIT_MAX, DIVIDEND_MIN, DIVIDEND_MAX } from "./arithmetic";
 
+/** The next problem may match an earlier one. It may not match the one just shown. */
+export function avoidRepeat<T extends { prompt: string }>(make: () => T, previousPrompt: string): T {
+  let problem = make();
+  if (!previousPrompt) return problem;
+  for (let attempt = 0; attempt < 12 && problem.prompt === previousPrompt; attempt += 1) {
+    problem = make();
+  }
+  return problem;
+}
+
 export function makeProblem(tierId: TierId, rng: Rng, options?: Partial<ArithmeticOptions>): Problem {
   switch (tierId) {
     case "arithmetic":

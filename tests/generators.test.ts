@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { mulberry32 } from "../web/src/rng";
 import {
+  avoidRepeat,
   makeProblem,
   validateArithmeticOptions,
 } from "../web/src/generators";
@@ -20,6 +21,23 @@ const arithmeticOptions = [
 function answerValues(problem: Problem): number[] {
   return Array.isArray(problem.answer) ? problem.answer : [problem.answer];
 }
+
+describe("repeat guard", () => {
+  it("does not hand back the same prompt as the problem just shown", () => {
+    let flips = 0;
+    const next = avoidRepeat(() => {
+      flips += 1;
+      return { prompt: flips < 3 ? "5\n+ 4" : "4\n+ 5" };
+    }, "5\n+ 4");
+    expect(next.prompt).toBe("4\n+ 5");
+    expect(flips).toBe(3);
+  });
+
+  it("allows the same prompt again once one different problem has come between", () => {
+    const again = avoidRepeat(() => ({ prompt: "5\n+ 4" }), "4\n+ 5");
+    expect(again.prompt).toBe("5\n+ 4");
+  });
+});
 
 describe("tier generators", () => {
   it("exposes the ordered tiers", () => {

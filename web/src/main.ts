@@ -1,10 +1,12 @@
 import "./style.css";
-import { WELCOME_ART } from "./art";
+import { mountWelcomeArt } from "./art";
+import { ARITHMETIC_GREETING } from "./generators/format";
 import { gradeAnswer, gradeMatrix, parseShape } from "./check";
 import {
   ADD_DIGIT_MAX,
   DIVIDEND_MAX,
   MUL_DIGIT_MAX,
+  avoidRepeat,
   makeProblem,
   validateArithmeticOptions,
   type ArithmeticOptions,
@@ -60,6 +62,9 @@ let glowTimer = 0;
 let missTimer = 0;
 /** Correct arithmetic answers that still showed the Enter / B note. */
 let arithmeticCoached = 0;
+/** Arithmetic problems dealt this session. The greeting leaves on the fourth. */
+let arithmeticShown = 0;
+let shownPrompt = "";
 type MatrixStep = { kind: "shape" } | { kind: "grid"; rows: number; cols: number };
 let matrixStep: MatrixStep | null = null;
 
@@ -113,6 +118,7 @@ function appendMathLine(parent: HTMLElement, line: string): void {
 }
 
 function showFrame(text: string, mode: "welcome" | "prompt" = "prompt"): void {
+  form.classList.remove("is-under-stack");
   scroll.dataset.mode = mode;
   scroll.replaceChildren();
   const body = text.replace(/^\n+/, "");
@@ -276,8 +282,37 @@ function showTexQuestion(problem: Problem): boolean {
   return true;
 }
 
+function showArithmetic(stack: string): void {
+  scroll.dataset.mode = "prompt";
+  scroll.replaceChildren();
+  const log = document.createElement("div");
+  log.className = "log stack-problem";
+  if (arithmeticShown <= 4) {
+    const greet = document.createElement("p");
+    greet.className = "greet";
+    greet.textContent = ARITHMETIC_GREETING;
+    if (arithmeticShown === 4) {
+      greet.classList.add("is-leaving");
+      greet.setAttribute("aria-hidden", "true");
+    }
+    log.append(greet);
+  }
+  const figure = document.createElement("pre");
+  figure.className = "stack";
+  figure.textContent = stack;
+  log.append(figure);
+  scroll.append(log);
+  form.classList.add("is-under-stack");
+}
+
 function showProblem(problem: Problem, withHint = false): void {
   if (showTexQuestion(problem)) return;
+  const prompt = presentPrompt(problem, withHint);
+  const lead = `${ARITHMETIC_GREETING}\n\n`;
+  if (problem.tierId === "arithmetic" && prompt.startsWith(lead)) {
+    showArithmetic(prompt.slice(lead.length));
+    return;
+  }
   const replacement = shownQuestion(problem);
   if (replacement === null) {
     showFrame(presentPrompt(problem, withHint));
@@ -287,6 +322,7 @@ function showProblem(problem: Problem, withHint = false): void {
   const text = [replacement, hint].filter(Boolean).join("\n\n");
   if (text) showFrame(text);
   else {
+    form.classList.remove("is-under-stack");
     scroll.dataset.mode = "prompt";
     scroll.replaceChildren();
   }
@@ -463,13 +499,12 @@ function showWelcome(): void {
   phase = { type: "welcome" };
   setPresentation(null);
   renderVisual(stage, undefined);
+  form.classList.remove("is-under-stack");
   scroll.dataset.mode = "welcome";
   scroll.replaceChildren();
   const banner = document.createElement("div");
   banner.className = "banner";
-  const art = document.createElement("pre");
-  art.textContent = WELCOME_ART.replace(/^\n+/, "");
-  banner.append(art);
+  mountWelcomeArt(banner);
   const title = document.createElement("p");
   title.className = "welcome-title";
   title.textContent = "***Welcome to MathBlitz!!***";
@@ -682,18 +717,21 @@ function submitGrid(): void {
   settleGrade(grade === "correct", current);
 }
 
-function startPlay(ctx: PlayContext, problem = makeProblem(ctx.tierId, rng, ctx.arithmetic)): void {
+function startPlay(ctx: PlayContext, problem?: Problem): void {
+  const next = problem ?? avoidRepeat(() => makeProblem(ctx.tierId, rng, ctx.arithmetic), shownPrompt);
+  if (!problem && ctx.tierId === "arithmetic") arithmeticShown += 1;
+  shownPrompt = next.prompt;
   clearGlow();
   closeMatrixEntry();
-  phase = { type: "answer", problem, ctx };
+  phase = { type: "answer", problem: next, ctx };
   setPresentation(ctx.tierId);
-  showProblem(problem);
+  showProblem(next);
   stage.dataset.tier = ctx.tierId;
-  renderVisual(stage, problem.visual);
+  renderVisual(stage, next.visual);
   parkReadout();
-  exposeQuestion(problem);
+  exposeQuestion(next);
   setChoices([]);
-  if (problem.matrix) showShapeStep();
+  if (next.matrix) showShapeStep();
 }
 
 function award(correct: boolean): ReturnType<typeof applyResult>["unlocked"] {

@@ -189,6 +189,44 @@ body:not(.is-centered) .choices:not(:empty) {
   font: inherit;
 }
 
+.stack-problem {
+  text-align: center;
+  white-space: normal;
+}
+
+.stack-problem .greet {
+  margin: 0 0 1.15em;
+}
+
+.stack-problem .greet.is-leaving {
+  animation: greet-away 1.7s ease 0.4s forwards;
+}
+
+.stack-problem .stack {
+  display: inline-block;
+  margin: 0;
+  text-align: left;
+  white-space: pre;
+  word-break: keep-all;
+  font: inherit;
+}
+
+.composer.is-under-stack {
+  justify-content: center;
+}
+
+@keyframes greet-away {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stack-problem .greet.is-leaving {
+    animation: none;
+    opacity: 0;
+  }
+}
+
 .miss-note {
   margin: 0 0 0.65rem;
   color: #ff5a6a;
@@ -204,9 +242,10 @@ body:not(.is-centered) .choices:not(:empty) {
 
 .banner {
   display: flex;
-  justify-content: center;
-  width: 100%;
-  overflow: hidden;
+  flex-direction: column;
+  align-items: center;
+  width: max-content;
+  max-width: 100%;
 }
 
 .welcome-title {
@@ -230,19 +269,11 @@ body:not(.is-centered):has(#scroll[data-mode="welcome"]) .status {
   display: none;
 }
 
-.banner pre {
+.welcome-art {
   display: block;
-  margin: 0;
-  text-align: left;
-  white-space: pre;
-  word-break: keep-all;
-  overflow-wrap: normal;
-  font: inherit;
-  font-size: 16px;
-  line-height: 1.15;
-  width: max-content;
-  transform-origin: center center;
-  transform: scale(min(1, calc((100vw - 36px) / 52ch), calc((100dvh - 150px) / 26lh)));
+  width: min(32rem, calc(100vw - 2.75rem), calc((100dvh - 8rem) * 1.72));
+  height: auto;
+  color: var(--fg);
 }
 
 .stage {

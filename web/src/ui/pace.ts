@@ -102,16 +102,17 @@ export function fastGapMs(next: PaceLoad): number {
 }
 
 /**
- * One-digit addition keeps the original shape. Harder problems stretch it by the
- * same ratio, and the whole bar sits a little lower so a fast streak can reach the top.
+ * One-digit addition is still the reference. Harder problems stretch by the same
+ * ratio. The bar sits lower so a strong player who is not a sprinter can reach it.
  */
 export function paceWindow(next: PaceLoad): PaceWindow {
-  const fastMs = fastGapMs(next) * 1.45;
+  const base = fastGapMs(next);
+  const fastMs = base * 2.05;
   const span = fastMs * (4025 / 700);
   return {
     fastMs,
     slowMs: fastMs + span,
-    quickMs: Math.max(3500, fastMs * 2.5),
+    quickMs: Math.max(3500, base * 2.5),
     idleMs: Math.max(1200, fastMs * 1.5),
   };
 }
@@ -146,7 +147,7 @@ function snapshot(): PaceSnapshot {
 function easeTempo(dt: number): void {
   if (dt <= 0) return;
   const rising = tempoTarget > tempo;
-  const tau = rising ? 5.5 : 2.4;
+  const tau = rising ? 4.2 : 2.4;
   const blend = 1 - Math.exp(-dt / tau);
   tempo = clamp(tempo + (tempoTarget - tempo) * blend);
 }
