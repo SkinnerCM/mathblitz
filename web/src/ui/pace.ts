@@ -32,6 +32,10 @@ export interface PaceWindow {
   idleMs: number;
 }
 
+/** Easy trims a miss. Medium and hard still clear the streak. */
+export type PaceMomentum = "easy" | "medium" | "hard";
+
+let paceMomentum: PaceMomentum = "medium";
 let stamps: number[] = [];
 let energy = 0;
 let awake = false;
@@ -61,6 +65,11 @@ export function resetPace(): void {
   activeLevel = 1;
   load = null;
   paceFrozenAt = null;
+  paceMomentum = "medium";
+}
+
+export function setPaceMomentum(level: PaceMomentum): void {
+  paceMomentum = level;
 }
 
 /**
@@ -131,20 +140,25 @@ export function fastGapMs(next: PaceLoad): number {
   return byTier[next.tierId];
 }
 
+function laterTopic(next: PaceLoad): boolean {
+  return next.tierId !== "arithmetic" && next.tierId !== "roots";
+}
+
 /**
  * One-digit addition is still the reference. Harder problems stretch by the same
- * ratio. The bar stays within reach of a strong player who is not a sprinter,
- * and a streak still has to hold before it fills.
+ * ratio. Pre-algebra and later get a longer fluent window: those answers take
+ * longer, and a streak still has to hold before it fills.
  */
 export function paceWindow(next: PaceLoad): PaceWindow {
   const base = fastGapMs(next);
-  const fastMs = base * 1.75;
-  const span = fastMs * (4025 / 700);
+  const later = laterTopic(next);
+  const fastMs = base * (later ? 3.05 : 1.75);
+  const span = fastMs * (later ? 9.2 : 4025 / 700);
   return {
     fastMs,
     slowMs: fastMs + span,
-    quickMs: Math.max(3500, base * 2.5),
-    idleMs: Math.max(1200, fastMs * 1.5),
+    quickMs: Math.max(3500, base * (later ? 4.8 : 2.5)),
+    idleMs: Math.max(1200, fastMs * (later ? 2.6 : 1.5)),
   };
 }
 
@@ -174,23 +188,80 @@ function snapshot(): PaceSnapshot {
   return { energy, awake, tempo, bloom, steady };
 }
 
+/** Ring gates, in steady answers on medium. Easy and hard scale them. */
+const STAGE_MARKS = [7, 9, 16, 26, 34, 42, 84, 126];
+
+function momentumScale(): number {
+  if (paceMomentum === "easy") return 0.7;
+  if (paceMomentum === "hard") return 1.1;
+  return 1;
+}
+
 /**
- * Count a right answer only after the rings are already up, and only while the
- * gap stays near the pace of this run. A stall or a miss clears the run.
+ * How many steps a slow gap costs, before the per-answer stage cap.
+ * A second or two past the current pace costs nothing. Each wider band
+ * costs another step.
  */
-function noteSteady(gap: number, tempo: number): void {
-  if (tempo < 0.45 || (paceGap > 0 && gap > paceGap * 2.2)) {
-    steady = 0;
-    paceGap = 0;
-    return;
+function slowSteps(gap: number, reference: number): number {
+  const easy = paceMomentum === "easy";
+  const slack = Math.max(easy ? 3500 : 2000, reference * (easy ? 0.85 : 0.4));
+  if (gap <= reference + slack) return 0;
+  const overshoot = gap - reference - slack;
+  const band = Math.max(easy ? 12000 : 8000, reference * (easy ? 2.2 : 3.2));
+  return Math.max(1, Math.ceil(overshoot / band));
+}
+
+/**
+ * Step the streak back. Below the first ring, each step is one answer.
+ * Once a ring stage is on, one answer drops at most one stage on easy
+ * and two on medium or hard, so a lapse cannot shed three or four at once.
+ */
+function retreatSteady(steps: number): void {
+  const scale = momentumScale();
+  const cap = paceMomentum === "easy" ? 1 : 2;
+  let gates = 0;
+  for (let step = 0; step < steps && steady > 0; step += 1) {
+    let gate = 0;
+    for (const mark of STAGE_MARKS) {
+      const at = mark * scale;
+      if (steady + 1e-9 >= at) gate = at;
+    }
+    if (gate === 0) {
+      steady = Math.max(0, steady - 1);
+      continue;
+    }
+    if (gates >= cap) break;
+    steady = Math.max(0, gate - 0.05);
+    gates += 1;
   }
+}
+
+/**
+ * Count a right answer only after the rings are already up.
+ * The first measured gap sets the pace, unless it is already a stop.
+ * A short hesitation keeps building. A longer gap steps the rings down,
+ * and a still longer one steps once more.
+ */
+function noteSteady(gap: number): void {
   if (paceGap === 0) {
+    const scored = paceTempo(gap, load ?? loadFromLevel(activeLevel));
+    if (scored < 0.16) {
+      steady = 0;
+      return;
+    }
     steady = 1;
     paceGap = gap;
     return;
   }
-  steady += 1;
-  paceGap = paceGap * 0.65 + gap * 0.35;
+  const steps = slowSteps(gap, paceGap);
+  if (steps === 0) {
+    steady += 1;
+    paceGap = paceGap * 0.65 + gap * 0.35;
+    return;
+  }
+  retreatSteady(steps);
+  if (steady === 0) paceGap = 0;
+  else paceGap = paceGap * 0.65 + gap * 0.35;
 }
 
 /** Buildup takes longer than a slowdown. Neither one jumps. */
@@ -235,14 +306,15 @@ export function noteAnswer(correct: boolean, level: number, now: number): PaceSn
       const speed = clamp(1 - (now - prev) / (window.quickMs * 1.5));
       energy = clamp(energy * 0.62 + speed * 0.5 + 0.08);
       tempoTarget = paceTempo(now - prev, load ?? loadFromLevel(level));
-      if (ringsUp) noteSteady(now - prev, tempoTarget);
+      if (ringsUp) noteSteady(now - prev);
     }
     if (!awake && quickRun(window.quickMs) >= 3) awake = true;
   } else {
-    energy = clamp(energy - 0.22);
-    tempoTarget = clamp(tempoTarget - 0.35);
-    steady = 0;
-    paceGap = 0;
+    const easy = paceMomentum === "easy";
+    energy = clamp(energy - (easy ? 0.14 : 0.22));
+    tempoTarget = clamp(tempoTarget - (easy ? 0.22 : 0.35));
+    steady = easy ? Math.max(0, steady - 3) : 0;
+    if (steady === 0) paceGap = 0;
     if (stamps.length > 0) stamps.pop();
   }
   easeTempo(dt);
@@ -258,7 +330,8 @@ export function tickPace(now: number): PaceSnapshot {
   const window = currentWindow();
   lastTick = now;
   if (last !== undefined && now - last > window.idleMs) {
-    tempoTarget = clamp(tempoTarget - dt * 0.24);
+    const drain = activeLevel >= 3 ? 0.08 : 0.24;
+    tempoTarget = clamp(tempoTarget - dt * drain);
   }
   easeTempo(dt);
   if (last !== undefined && now - last > Math.max(6000, window.fastMs * 3)) {
