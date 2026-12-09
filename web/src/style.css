@@ -22,6 +22,43 @@ body {
   overflow: hidden;
 }
 
+/* Chromium draws these. scrollbar-width would bring the thick Windows bar back. */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #000000;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #3a3a3a;
+  border-radius: 8px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #4a4a4a;
+}
+
+::-webkit-scrollbar-button {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+::-webkit-scrollbar-corner {
+  background: #000000;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  html,
+  body {
+    scrollbar-width: thin;
+    scrollbar-color: #3a3a3a #000000;
+  }
+}
+
 body {
   background: var(--bg);
   color: var(--fg);
@@ -142,23 +179,33 @@ body.is-awake:not(.is-centered) .status {
   padding: 0 0 8px;
 }
 
-/* Arithmetic stays a terminal. The text column is only as wide as its longest line, then centered. */
+/* Arithmetic stays a terminal. The text column is only as wide as its longest line, then centered.
+   The terminal itself fills the screen, so a scrollbar sits on the right edge. */
 body:not(.is-centered) .terminal {
-  width: fit-content;
-  max-width: min(70ch, 92vw);
+  display: grid;
+  grid-template-columns: 1fr fit-content(min(70ch, 92vw)) 1fr;
+  width: 100%;
+  max-width: none;
   height: 100dvh;
-  margin-inline: auto;
-  justify-content: center;
-  align-items: stretch;
+  margin-inline: 0;
+  align-content: safe center;
+  justify-items: stretch;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+body:not(.is-centered) .terminal > * {
+  grid-column: 2;
 }
 
 body:not(.is-centered) .scroll {
   flex: 0 1 auto;
   width: auto;
   max-width: 100%;
+  min-width: 0;
   justify-content: flex-start;
   padding-bottom: 0;
-  overflow-y: auto;
+  overflow: visible;
 }
 
 body:not(.is-centered) .scroll[data-mode="welcome"] {
