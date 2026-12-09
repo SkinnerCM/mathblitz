@@ -71,9 +71,13 @@ let sparkHeat = 0;
 let sustain = 0;
 /** Uncapped charge. It climbs only while the rings are already spinning hard. */
 let surge = 0;
+let thirdIn = 0;
+/** How long the first two wheels have already been visible, fast, and glowing. */
+let glowHold = 0;
 let ringSpin = 0;
 let solidBudget = 0;
 let solids: Solid[] = [];
+let embers: Ember[] = [];
 let ambientTempo = 0;
 let ambientSince = 0;
 let ambientStamp = 0;
@@ -90,13 +94,46 @@ interface Solid {
   spin: number;
   tilt: number;
   charge: number;
+  evolved: boolean;
 }
 
-/** One full step of overdrive takes about thirty seconds of an already-high streak. There is no top. */
+interface Ember {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  age: number;
+  span: number;
+  warm: number;
+}
+
+/** One step of overdrive is about eighteen seconds of an already-high streak. There is no top. */
 export function stepSurge(current: number, blazing: boolean, dt: number): number {
   if (dt <= 0) return current;
-  if (blazing) return current + dt / 30;
+  if (blazing) return current + dt / 18;
   return current * Math.exp(-dt / 9);
+}
+
+export interface ThirdStep {
+  /** Fade of the outer wheel, from 0 to 1. */
+  third: number;
+  /** Seconds the first two wheels have already been fast and glowing. */
+  hold: number;
+}
+
+/**
+ * The outer wheel stays out until the first two have already been visible,
+ * spinning fast, and glowing. It then eases in. A drop lets it ease back out.
+ */
+export function stepThird(third: number, hold: number, ready: boolean, dt: number): ThirdStep {
+  if (dt <= 0) return { third, hold };
+  const nextHold = ready ? hold + dt : hold * Math.exp(-dt / 5);
+  const want = nextHold >= 3.5 ? 1 : 0;
+  const tau = want ? 8 : 2.6;
+  return {
+    third: third + (want - third) * (1 - Math.exp(-dt / tau)),
+    hold: nextHold,
+  };
 }
 
 type V3 = [number, number, number];
@@ -2325,52 +2362,126 @@ function projectPoint(point: V3, x: number, y: number, size: number): { x: numbe
   return { x: x + point[0] * scale, y: y - point[1] * scale };
 }
 
-function spawnSolid(width: number, height: number, charge: number): void {
-  const inside = Math.random() < 0.42;
-  const cx = width * 0.5;
-  const cy = height * 0.42;
-  const reach = Math.min(width, height) * 0.2;
-  let x = cx;
-  let y = cy;
-  let size = 40 + Math.random() * 28;
-  if (inside) {
-    const angle = Math.random() * Math.PI * 2;
-    const dist = Math.random() * reach * 0.72;
-    x = cx + Math.cos(angle) * dist;
-    y = cy + Math.sin(angle) * dist;
-  } else {
-    const edge = Math.floor(Math.random() * 4);
-    if (edge === 0) {
-      x = width * (0.08 + Math.random() * 0.84);
-      y = height * (0.05 + Math.random() * 0.12);
-    } else if (edge === 1) {
-      x = width * (0.84 + Math.random() * 0.1);
-      y = height * (0.14 + Math.random() * 0.72);
-    } else if (edge === 2) {
-      x = width * (0.08 + Math.random() * 0.84);
-      y = height * (0.8 + Math.random() * 0.12);
-    } else {
-      x = width * (0.05 + Math.random() * 0.1);
-      y = height * (0.14 + Math.random() * 0.72);
-    }
-    size = 64 + Math.random() * 52;
+interface ProblemBox {
+  cx: number;
+  cy: number;
+  hw: number;
+  hh: number;
+}
+
+/** Screen radius of a wireframe, so its lines stay off the problem and not only its center. */
+function shapeReach(size: number, swell = 1): number {
+  return size * swell * 0.62;
+}
+
+/** The arithmetic problem and its answer line. Shapes may not cross this box. */
+function problemBox(): ProblemBox | null {
+  const log = document.querySelector(".log");
+  if (!(log instanceof HTMLElement) || log.getClientRects().length === 0) return null;
+  const text = log.getBoundingClientRect();
+  let left = text.left;
+  let top = text.top;
+  let right = text.right;
+  let bottom = text.bottom;
+  const form = document.querySelector("#composer");
+  if (form instanceof HTMLElement && form.getClientRects().length > 0) {
+    const field = form.getBoundingClientRect();
+    left = Math.min(left, field.left);
+    top = Math.min(top, field.top);
+    right = Math.max(right, field.right);
+    bottom = Math.max(bottom, field.bottom);
   }
-  const away = Math.atan2(y - cy, x - cx);
-  const angle = Number.isFinite(away) && Math.hypot(x - cx, y - cy) > 8 ? away : Math.random() * Math.PI * 2;
+  const pad = 22;
+  return {
+    cx: (left + right) / 2,
+    cy: (top + bottom) / 2,
+    hw: (right - left) / 2 + pad,
+    hh: (bottom - top) / 2 + pad,
+  };
+}
+
+function overlapsProblem(x: number, y: number, reach: number, box: ProblemBox): boolean {
+  return Math.abs(x - box.cx) < box.hw + reach && Math.abs(y - box.cy) < box.hh + reach;
+}
+
+/** Slide a shape to the nearest side of the problem and keep it moving that way. */
+function shoveOffProblem(solid: Solid, reach: number, box: ProblemBox): void {
+  const hx = box.hw + reach;
+  const hy = box.hh + reach;
+  const dx = solid.x - box.cx;
+  const dy = solid.y - box.cy;
+  if (Math.abs(dx) >= hx || Math.abs(dy) >= hy) return;
+  const distLeft = dx + hx;
+  const distRight = hx - dx;
+  const distUp = dy + hy;
+  const distDown = hy - dy;
+  const dist = Math.min(distLeft, distRight, distUp, distDown);
+  if (dist === distLeft) {
+    solid.x = box.cx - hx;
+    solid.vx = -Math.abs(solid.vx);
+  } else if (dist === distRight) {
+    solid.x = box.cx + hx;
+    solid.vx = Math.abs(solid.vx);
+  } else if (dist === distUp) {
+    solid.y = box.cy - hy;
+    solid.vy = -Math.abs(solid.vy);
+  } else {
+    solid.y = box.cy + hy;
+    solid.vy = Math.abs(solid.vy);
+  }
+}
+
+function spawnSolid(width: number, height: number, charge: number, evolved: boolean): void {
+  const size = Math.random() < 0.45 ? 40 + Math.random() * 28 : 64 + Math.random() * 52;
+  const reach = shapeReach(size);
+  const box = problemBox();
+  let x = 0;
+  let y = 0;
+  let placed = false;
+  for (let attempt = 0; attempt < 24; attempt += 1) {
+    x = reach + Math.random() * Math.max(1, width - reach * 2);
+    y = reach + Math.random() * Math.max(1, height - reach * 2);
+    if (!box || !overlapsProblem(x, y, reach, box)) {
+      placed = true;
+      break;
+    }
+  }
+  if (!placed) return;
+  const ox = box?.cx ?? width * 0.5;
+  const oy = box?.cy ?? height * 0.5;
+  const away = Math.atan2(y - oy, x - ox);
   const speed = charge > 0.2 ? 14 + charge * 46 : 0;
   solids.push({
     kind: Math.floor(Math.random() * WIREFRAMES.length),
     x,
     y,
-    vx: Math.cos(angle) * speed,
-    vy: Math.sin(angle) * speed,
+    vx: Math.cos(away) * speed,
+    vy: Math.sin(away) * speed,
     size,
     age: 0,
-    span: Math.max(6, 14 - Math.min(6, charge * 1.4)) + Math.random() * 4,
+    span: evolved ? 1.05 : Math.max(6, 14 - Math.min(6, charge * 1.4)) + Math.random() * 4,
     spin: Math.random() * Math.PI * 2,
     tilt: 0.4 + Math.random() * 1.2,
     charge,
+    evolved,
   });
+}
+
+function burstSolid(solid: Solid): void {
+  const count = 18 + Math.min(16, Math.floor(solid.charge * 8));
+  for (let index = 0; index < count; index += 1) {
+    const angle = (index / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+    const speed = 90 + Math.random() * 140 + solid.charge * 40;
+    embers.push({
+      x: solid.x,
+      y: solid.y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      age: 0,
+      span: 0.42 + Math.random() * 0.38,
+      warm: Math.random(),
+    });
+  }
 }
 
 function drawMomentumRings(
@@ -2384,6 +2495,7 @@ function drawMomentumRings(
   spin: number,
   still: boolean,
   overdrive: number,
+  third: number,
 ): void {
   const bright = Math.min(1, Math.max(0, heat));
   const flare = Math.max(0, overdrive);
@@ -2391,30 +2503,47 @@ function drawMomentumRings(
   const green = Math.round(214 + (255 - 214) * bright);
   const alpha = Math.min(1, 0.12 + bright * 0.66 + flare * 0.18);
   const glow = Math.max(0, (bright - 0.4) / 0.6);
+  /**
+   * One radial wash. Alpha is highest on the ring and the slope is zero
+   * at both edges, so the halo dissolves instead of ending in a hard rim.
+   */
+  const bloom = (rad: number, reach: number, peak: number) => {
+    if (reach < 2 || peak <= 0.01) return;
+    const inward = reach * 0.62;
+    const inner = Math.max(0, rad - inward);
+    const outer = rad + reach;
+    const span = outer - inner;
+    if (span < 4) return;
+    const wash = ctx.createRadialGradient(cx, cy, inner, cx, cy, outer);
+    const steps = 40;
+    for (let i = 0; i <= steps; i += 1) {
+      const t = i / steps;
+      const at = inner + span * t;
+      const dist = at >= rad ? (at - rad) / reach : inward <= 0 ? 1 : (rad - at) / inward;
+      const u = Math.min(1, Math.max(0, dist));
+      const s = u * u * u * (u * (u * 6 - 15) + 10);
+      const fade = (1 - s) * Math.exp(-2.6 * u * u);
+      wash.addColorStop(t, `rgba(255, 255, 255, ${(peak * fade).toFixed(5)})`);
+    }
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = presence;
+    ctx.fillStyle = wash;
+    ctx.beginPath();
+    ctx.arc(cx, cy, outer, 0, Math.PI * 2);
+    ctx.fill();
+  };
   const paint = (rad: number, local: number) => {
     ctx.save();
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
-    if (flare > 0.04) {
-      ctx.shadowBlur = 0;
-      const coats = [
-        { width: 10 + flare * 16, alpha: 0.05 + Math.min(0.22, flare * 0.07), color: "255, 176, 96" },
-        { width: 4 + flare * 7, alpha: 0.1 + Math.min(0.34, flare * 0.1), color: "255, 228, 186" },
-        { width: 1.6 + flare * 1.4, alpha: 0.22 + Math.min(0.5, flare * 0.14), color: "255, 252, 244" },
-      ];
-      for (const coat of coats) {
-        ctx.strokeStyle = `rgba(${coat.color}, 1)`;
-        ctx.globalAlpha = presence * coat.alpha;
-        ctx.lineWidth = coat.width;
-        ctx.beginPath();
-        ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-        ctx.stroke();
-      }
+    if (glow > 0.02 || flare > 0.02) {
+      const reach = Math.min(130, 20 + glow * 22 + flare * 36);
+      const peak = Math.min(0.7, (0.08 + glow * 0.34 + Math.min(0.28, flare * 0.12)) * Math.min(1, 0.35 + local));
+      bloom(rad, reach, peak);
     }
     ctx.strokeStyle = `rgb(${red}, ${green}, 255)`;
-    ctx.shadowColor = `rgba(255, 255, 255, ${0.25 + glow * 0.6})`;
+    ctx.shadowBlur = 0;
     ctx.lineWidth = 1.15 + glow * 0.35 + Math.min(1.2, flare * 0.35);
-    ctx.shadowBlur = glow > 0.03 ? 4 + glow * 14 + flare * 10 : 0;
     ctx.globalAlpha = presence * local;
     ctx.beginPath();
     ctx.arc(cx, cy, rad, 0, Math.PI * 2);
@@ -2429,7 +2558,7 @@ function drawMomentumRings(
         const fade = lead ? 1 : (1 - trail / (trails + 1)) ** 1.15 * 0.7;
         const lag = trail * (0.045 + held * 0.09);
         ctx.globalAlpha = presence * local * Math.min(1, held * 1.15) * fade;
-        ctx.shadowBlur = lead ? glow * 3 : 2;
+        ctx.shadowBlur = 0;
         ctx.lineWidth = lead ? 1.2 : 1.45;
         ctx.beginPath();
         for (let index = 0; index < teeth; index += 1) {
@@ -2448,6 +2577,29 @@ function drawMomentumRings(
   };
   paint(radius, alpha);
   paint(radius * 1.35, alpha * 0.62);
+  if (third <= 0.02) return;
+  const outer = radius * 1.68;
+  const arrive = Math.min(1, third);
+  ctx.save();
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  bloom(outer, Math.min(110, 24 + flare * 32), arrive * Math.min(0.55, 0.18 + flare * 0.08));
+  ctx.strokeStyle = "rgb(255, 255, 255)";
+  ctx.shadowBlur = 0;
+  ctx.globalAlpha = presence * arrive * Math.min(0.9, 0.28 + flare * 0.12);
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, outer, 0, Math.PI * 2);
+  ctx.stroke();
+  const sweep = -spin * 0.42;
+  ctx.shadowBlur = 0;
+  ctx.globalAlpha = presence * arrive * Math.min(1, 0.55 + flare * 0.1);
+  ctx.lineWidth = 2.2;
+  ctx.strokeStyle = "rgb(255, 255, 255)";
+  ctx.beginPath();
+  ctx.arc(cx, cy, outer, sweep - 0.55, sweep + 0.55);
+  ctx.stroke();
+  ctx.restore();
 }
 
 function strokeSolid(
@@ -2489,25 +2641,61 @@ function drawSolids(
   still: boolean,
 ): void {
   const keep: Solid[] = [];
+  const box = problemBox();
   for (const solid of solids) {
     solid.age += dt;
     if (!still) {
       solid.x += solid.vx * dt;
       solid.y += solid.vy * dt;
     }
+    const evolved = solid.evolved;
+    const swell = evolved ? 1 : 1 + (solid.age / solid.span) ** 2 * solid.charge * 1.35;
+    if (box) shoveOffProblem(solid, shapeReach(solid.size, swell), box);
+    if (evolved) {
+      if (solid.age >= 1.15) {
+        if (!still) burstSolid(solid);
+        continue;
+      }
+      const alpha = Math.min(1, solid.age / 0.16) * Math.min(1, 0.35 + held) * presence;
+      strokeSolid(ctx, solid, 1, alpha, still);
+      keep.push(solid);
+      continue;
+    }
     if (solid.age >= solid.span) continue;
     const life = Math.sin((solid.age / solid.span) * Math.PI);
     const alpha = life * Math.min(1, 0.2 + held * 0.85 + solid.charge * 0.15) * presence;
-    const t = solid.age / solid.span;
-    const swell = 1 + t * t * solid.charge * 1.35;
     strokeSolid(ctx, solid, swell, alpha, still);
-    if (solid.charge > 0.45 && t > 0.62) {
-      const burst = (t - 0.62) / 0.38;
-      strokeSolid(ctx, solid, swell * (1.5 + burst * (1.2 + solid.charge)), alpha * (1 - burst) * 0.65, still);
-    }
     keep.push(solid);
   }
   solids = keep;
+}
+
+function drawEmbers(ctx: CanvasRenderingContext2D, dt: number, still: boolean): void {
+  const keep: Ember[] = [];
+  for (const ember of embers) {
+    ember.age += dt;
+    if (ember.age >= ember.span) continue;
+    if (!still) {
+      ember.x += ember.vx * dt;
+      ember.y += ember.vy * dt;
+      ember.vy += 36 * dt;
+    }
+    const life = 1 - ember.age / ember.span;
+    const red = Math.round(255);
+    const green = Math.round(244 - ember.warm * 70);
+    const blue = Math.round(220 - ember.warm * 140);
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, life);
+    ctx.strokeStyle = `rgb(${red}, ${green}, ${blue})`;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(ember.x, ember.y);
+    ctx.lineTo(ember.x - ember.vx * 0.04, ember.y - ember.vy * 0.04);
+    ctx.stroke();
+    ctx.restore();
+    keep.push(ember);
+  }
+  embers = keep;
 }
 
 function paintAmbient(now: number): void {
@@ -2534,17 +2722,21 @@ function paintAmbient(now: number): void {
   const presence = appearAmount(elapsed);
   if (!still) {
     const heatRising = ambientTempo > sparkHeat;
-    sparkHeat += (ambientTempo - sparkHeat) * (1 - Math.exp(-dt / (heatRising ? 8 : 3)));
-    const hot = Math.max(0, (sparkHeat - 0.58) / 0.42);
+    sparkHeat += (ambientTempo - sparkHeat) * (1 - Math.exp(-dt / (heatRising ? 5.2 : 2.6)));
+    const hot = Math.max(0, (sparkHeat - 0.42) / 0.58);
     const sustainRising = hot > sustain;
-    sustain += (hot - sustain) * (1 - Math.exp(-dt / (sustainRising ? 16 : 5.5)));
-    const blazing = sustain > 0.55 && sparkHeat > 0.78;
+    sustain += (hot - sustain) * (1 - Math.exp(-dt / (sustainRising ? 9 : 4.5)));
+    const blazing = sustain > 0.38 && sparkHeat > 0.6;
     surge = stepSurge(surge, blazing, dt);
+    const ringsGlowing = presence > 0.65 && sparkHeat > 0.78 && sustain > 0.55 && surge > 0.2;
+    const stepped = stepThird(thirdIn, glowHold, ringsGlowing, dt);
+    thirdIn = stepped.third;
+    glowHold = stepped.hold;
     ringSpin += dt * (0.1 + sustain * 1.25 + surge * 2.4);
     solidBudget += (sustain * 0.32 + surge * 0.7) * dt;
     const room = Math.min(18, 6 + Math.floor(surge * 3));
     while (solidBudget >= 1 && solids.length < room) {
-      spawnSolid(width, height, surge);
+      spawnSolid(width, height, surge, thirdIn > 0.22);
       solidBudget -= 1;
     }
   }
@@ -2612,8 +2804,10 @@ function paintAmbient(now: number): void {
     ringSpin,
     still,
     surge,
+    thirdIn,
   );
   drawSolids(ctx, presence, sustain, still ? 0 : dt, still);
+  drawEmbers(ctx, still ? 0 : dt, still);
 }
 
 export function syncAmbient(level: number, driveEnergy = 0, awake = false, driveTempo = 0): void {
@@ -2632,9 +2826,12 @@ export function syncAmbient(level: number, driveEnergy = 0, awake = false, drive
     sparkHeat = 0;
     sustain = 0;
     surge = 0;
+    thirdIn = 0;
+    glowHold = 0;
     ringSpin = 0;
     solidBudget = 0;
     solids = [];
+    embers = [];
     ambientTempo = 0;
     ambientSince = 0;
     ambientStamp = 0;

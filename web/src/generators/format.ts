@@ -72,12 +72,14 @@ export function polyString(terms: readonly PolyTerm[]): string {
     .join(" ");
 }
 
+export const ARITHMETIC_GREETING = "Hey! Can you solve this?";
+
 export function stacked(n1: number, n2: number, symbol: string): string {
   const width = Math.max(String(n1).length, String(n2).length);
   const top = `  ${String(n1).padStart(width)}`;
   const mid = `${symbol} ${String(n2).padStart(width)}`;
   const rule = "-".repeat(width + 2);
-  return `Hey! Can you solve this?\n\n${top}\n${mid}\n${rule}`;
+  return `${ARITHMETIC_GREETING}\n\n${top}\n${mid}\n${rule}`;
 }
 
 export function sample(fn: (x: number) => number, x0: number, x1: number, steps = 40): Pt[] {
