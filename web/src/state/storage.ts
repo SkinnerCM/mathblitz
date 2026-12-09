@@ -1,6 +1,8 @@
 import { freshProgress, TIERS, type Progress } from "./progression";
 
 const KEY = "mathblitz.v1";
+/** Survives a score reset. The suck is once for this browser, not once per topic. */
+const SINGULARITY_KEY = "mathblitz.singularity";
 
 function readSolved(value: unknown): Progress["solved"] {
   const solved: Progress["solved"] = {};
@@ -48,6 +50,24 @@ export function saveProgress(progress: Progress): void {
     }));
   } catch {
     /* private mode and full storage still leave the in-memory game playable */
+  }
+}
+
+export function loadSingularitySeen(): boolean {
+  try {
+    if (typeof localStorage === "undefined") return false;
+    return localStorage.getItem(SINGULARITY_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function markSingularitySeen(): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(SINGULARITY_KEY, "1");
+  } catch {
+    /* private mode still keeps the in-memory latch for this sitting */
   }
 }
 

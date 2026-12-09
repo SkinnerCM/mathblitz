@@ -1,4 +1,8 @@
-/** Session-only singularity tease. A reload starts fresh. The menu calls resetTease. */
+/**
+ * Singularity tease. The suck fires once, the first time play reaches it.
+ * Leaving for the menu clears the in-topic count only. The latch stays set,
+ * and the save keeps it across a reload. It does not arm again.
+ */
 
 export const TEASE_AT = 35;
 export const SINGULARITY_SUCK_MS = 4000;
@@ -54,22 +58,23 @@ export function suckFrame(t: number): SuckFrame {
 export interface TeaseState {
   /** Correct answers since the last menu visit or reload. */
   correct: number;
-  /** True once the 35th correct has fired. Later corrects do not fire again. */
+  /** True once the suck has fired. Later topics do not fire again. */
   teased: boolean;
 }
 
-export function createTease(): TeaseState {
-  return { correct: 0, teased: false };
+export function createTease(seen = false): TeaseState {
+  return { correct: 0, teased: seen };
 }
 
-export function resetTease(): TeaseState {
-  return createTease();
+/** Clears the in-topic count. A suck that already fired stays fired. */
+export function resetTease(state: TeaseState = createTease()): TeaseState {
+  return { correct: 0, teased: state.teased };
 }
 
 /**
  * Count one correct answer.
- * `fire` is true only on the call that reaches TEASE_AT, and never again until reset.
- * The count keeps climbing after that so a reversal cannot look like a new session.
+ * `fire` is true only on the call that reaches TEASE_AT while the latch is still open.
+ * The count keeps climbing after that so a later answer cannot look like a new arrival.
  */
 export function noteCorrect(state: TeaseState): { state: TeaseState; fire: boolean } {
   const correct = state.correct + 1;

@@ -77,12 +77,28 @@ describe("singularity tease session state", () => {
     expect(later).toEqual({ state: { correct: 70, teased: true }, fire: false });
   });
 
-  it("resets the session count and tease latch when returning to the menu", () => {
+  it("clears the count on the menu and keeps a suck that already fired", () => {
     expect(resetTease()).toEqual({ correct: 0, teased: false });
     expect(noteCorrect(resetTease())).toEqual({
       state: { correct: 1, teased: false },
       fire: false,
     });
+
+    const seen = advance(createTease(), 35).state;
+    const menu = resetTease(seen);
+    expect(menu).toEqual({ correct: 0, teased: true });
+    expect(advance(menu, 35)).toEqual({
+      state: { correct: 35, teased: true },
+      fire: false,
+    });
+    expect(advance(createTease(true), 35).fire).toBe(false);
+  });
+
+  it("still fires on a later topic when the suck has not happened", () => {
+    const partial = advance(createTease(), 20).state;
+    const menu = resetTease(partial);
+    expect(menu).toEqual({ correct: 0, teased: false });
+    expect(advance(menu, 35).fire).toBe(true);
   });
 
   it("maps the card choices to staying or returning to the menu", () => {
