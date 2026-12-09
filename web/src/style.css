@@ -282,6 +282,30 @@ body:not(.is-centered) .choices:not(:empty) {
   letter-spacing: 0.04em;
 }
 
+.type-tip {
+  margin: 0.7rem 0 0;
+  max-width: min(780px, 92vw);
+  color: #d2dbe6;
+  font-family: var(--sans);
+  font-size: 0.95rem;
+  font-weight: 400;
+  line-height: 1.35;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .type-tip {
+    animation: type-tip-fade 3.2s ease forwards;
+  }
+}
+
+@keyframes type-tip-fade {
+  0% { opacity: 0; }
+  10% { opacity: 1; }
+  75% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .log.is-shaking {
     animation: answer-shake 0.45s ease-in-out;
@@ -611,11 +635,6 @@ body.breakout .scroll {
   69%, 100% { opacity: 0; }
 }
 
-@keyframes caret-glow {
-  0%, 72% { opacity: 1; }
-  73%, 100% { opacity: 0.72; }
-}
-
 .choices {
   flex-wrap: wrap;
   gap: 6px;
@@ -885,35 +904,54 @@ body.is-centered .composer .block {
   display: block;
   position: absolute;
   left: 50%;
-  top: 50%;
-  width: 3px;
-  height: 1.05em;
+  bottom: 3px;
+  top: auto;
+  width: 2px;
+  height: 1em;
   margin: 0;
   font-size: clamp(1.7rem, 3vw, 2.3rem);
-  transform: translate(-50%, -58%);
-  background: #b7d4ff;
-  box-shadow:
-    0 0 8px #b7d4ff,
-    0 0 18px rgba(158, 196, 255, 0.85);
+  transform: translateX(-50%);
+  background: #d7e3f2;
+  box-shadow: none;
   pointer-events: none;
-  animation: caret-glow 1.05s steps(1) infinite;
+  animation: blink 1.15s linear infinite;
 }
 
 body.is-centered .composer.has-answer .block {
   display: none;
 }
 
-body.is-centered .composer input {
-  font-family: var(--sans);
+body.is-centered .composer > input {
+  font-family: KaTeX_Main, "Times New Roman", serif;
   font-size: clamp(1.7rem, 3vw, 2.3rem);
+  font-weight: 400;
   text-align: center;
   width: auto;
   min-width: min(18rem, 46vw);
-  color: var(--paper);
-  caret-color: #b7d4ff;
-  border-bottom: 3px solid rgba(158, 196, 255, 0.95);
-  box-shadow: 0 10px 24px rgba(120, 170, 230, 0.28);
-  padding: 0.12em 0.4em 0.16em;
+  /* Dark body, platinum edge. A wide glow blooms into white on the black field. */
+  color: #1a1f27;
+  -webkit-text-stroke: 0.85px #c9d4e2;
+  text-shadow: 0 0 1px rgba(236, 242, 248, 0.95);
+  caret-color: transparent;
+  border: none;
+  outline: none;
+  box-shadow: none;
+  field-sizing: fixed;
+  height: calc(1.15em + 6px);
+  background: linear-gradient(to top, #10141b 0 1px, #5a6b82 1px 3px, transparent 3px);
+  line-height: 1.15;
+  padding: 0 0.7em 4px;
+}
+
+body.is-centered .composer > input::selection {
+  background: rgba(210, 219, 230, 0.28);
+  color: #1a1f27;
+  -webkit-text-stroke: 0.85px #c9d4e2;
+}
+
+body.is-centered .composer > input:focus,
+body.is-centered .composer > input:focus-visible {
+  outline: none;
 }
 
 body.is-awake.is-centered .status {
@@ -1030,6 +1068,10 @@ body.is-centered[data-play="linear-algebra"] .space canvas {
   max-height: 100%;
 }
 
+body.is-centered[data-play="linear-algebra"] .space canvas {
+  pointer-events: none;
+}
+
 body.is-centered[data-play="linear-algebra"] .log {
   font-size: clamp(1.05rem, 1.7vw, 1.4rem);
   line-height: 1.25;
@@ -1097,35 +1139,59 @@ body.is-centered[data-play="linear-algebra"] .space-caption.is-negative {
 }
 
 body.is-centered[data-play="linear-algebra"] .composer {
-  top: 70%;
+  top: auto;
   right: 0;
-  bottom: 0;
+  bottom: 8%;
   left: 0;
-  width: 100%;
+  width: fit-content;
   height: auto;
+  margin-inline: auto;
   transform: none;
   box-sizing: border-box;
   padding: 0;
-  background: #000;
+  background: transparent;
   z-index: 5;
   align-items: center;
   justify-content: center;
 }
 
-body.is-centered[data-play="linear-algebra"] .composer input {
-  caret-color: #b7d4ff;
+body.is-centered[data-play="linear-algebra"] .composer::before {
+  content: "";
+  position: fixed;
+  top: 66%;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: #000;
+  pointer-events: none;
+  z-index: -1;
+}
+
+body.is-centered[data-play="linear-algebra"] .composer .block {
+  font-size: 2.4rem;
+}
+
+body.is-centered[data-play="linear-algebra"] .composer > input {
+  caret-color: transparent;
   font-size: 2.4rem;
   field-sizing: fixed;
   width: min(16rem, 70vw);
   min-width: min(16rem, 70vw);
-  min-height: 2.4rem;
-  padding: 0.12em 0.4em 0.16em;
-  border-bottom: 3px solid rgba(158, 196, 255, 0.95);
-  box-shadow: 0 10px 24px rgba(120, 170, 230, 0.35);
-  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9);
+  min-height: 0;
+  height: calc(1.15em + 6px);
+  line-height: 1.15;
+  padding: 0 0.7em 4px;
+  border: none;
+  outline: none;
+  box-shadow: none;
+  background: linear-gradient(to top, #10141b 0 1px, #5a6b82 1px 3px, transparent 3px);
 }
 
 @media (max-width: 520px) {
+  body.is-centered[data-play="linear-algebra"] .composer::before {
+    content: none;
+  }
+
   body.is-centered[data-play="linear-algebra"] .composer {
     top: auto;
     right: auto;
@@ -1138,23 +1204,28 @@ body.is-centered[data-play="linear-algebra"] .composer input {
   }
 
   body.is-centered .composer .block {
-    width: 4px;
-    height: 1.35em;
-    font-size: 2rem;
+    width: 2px;
+    height: 0.92em;
+    bottom: 3px;
+    font-size: 1.85rem;
+    background: #d7e3f2;
+    box-shadow: none;
   }
 
-  body.is-centered .composer input,
-  body.is-centered[data-play="linear-algebra"] .composer input {
+  body.is-centered .composer > input,
+  body.is-centered[data-play="linear-algebra"] .composer > input {
     field-sizing: fixed;
     width: min(18rem, 86vw);
     min-width: min(18rem, 86vw);
-    min-height: 2.7rem;
+    min-height: 0;
     font-size: 1.85rem;
-    border-bottom: 4px solid #b7d4ff;
-    background: rgba(158, 196, 255, 0.12);
-    box-shadow:
-      0 0 0 0 transparent,
-      0 12px 28px rgba(120, 170, 230, 0.55);
+    border: none;
+    outline: none;
+    box-shadow: none;
+    line-height: 1.15;
+    height: calc(1.15em + 6px);
+    padding: 0 0.7em 4px;
+    background: linear-gradient(to top, #10141b 0 1px, #5a6b82 1px 3px, transparent 3px);
   }
 }
 
@@ -1250,20 +1321,22 @@ body.is-centered.is-wrong .space-readout {
   filter: drop-shadow(0 0 12px rgba(255, 90, 106, 0.9));
 }
 
-body.is-centered.is-right .composer input,
-body.is-centered.is-right[data-play="linear-algebra"] .composer input {
-  border-bottom-color: #3ddc84;
-  box-shadow: 0 0 18px rgba(61, 220, 132, 0.95);
+body.is-centered.is-right .composer > input,
+body.is-centered.is-right[data-play="linear-algebra"] .composer > input {
+  border: none;
+  box-shadow: none;
+  background: linear-gradient(to top, #0e3d24 0 1px, #3ddc84 1px 3px, transparent 3px);
 }
 
-body.is-centered.is-wrong .composer input,
-body.is-centered.is-wrong[data-play="linear-algebra"] .composer input {
-  border-bottom-color: #ff5a6a;
-  box-shadow: 0 0 18px rgba(255, 90, 106, 0.9);
+body.is-centered.is-wrong .composer > input,
+body.is-centered.is-wrong[data-play="linear-algebra"] .composer > input {
+  border: none;
+  box-shadow: none;
+  background: linear-gradient(to top, #4a1520 0 1px, #ff5a6a 1px 3px, transparent 3px);
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  body.is-centered.is-wrong .composer input {
+  body.is-centered.is-wrong .composer > input {
     animation: answer-shake 0.45s ease-in-out;
   }
 }
@@ -1408,16 +1481,28 @@ body.is-singularity.is-awake #mute {
   }
 }
 
-body.is-centered .log .math.fn-f {
+body.is-centered .math.fn-f,
+body.is-centered .math.fn-f .katex {
   color: #071018;
+  text-shadow: none;
+  -webkit-text-stroke: 0;
+}
+
+body.is-centered .math.fn-f {
   filter:
     drop-shadow(0 0 1px #8ec8ff)
     drop-shadow(0 0 4px rgba(142, 200, 255, 0.9))
     drop-shadow(0 0 12px rgba(142, 200, 255, 0.45));
 }
 
-body.is-centered .log .math.fn-g {
+body.is-centered .math.fn-g,
+body.is-centered .math.fn-g .katex {
   color: #141006;
+  text-shadow: none;
+  -webkit-text-stroke: 0;
+}
+
+body.is-centered .math.fn-g {
   filter:
     drop-shadow(0 0 1px #ffd27a)
     drop-shadow(0 0 4px rgba(255, 210, 122, 0.9))
@@ -1565,3 +1650,26 @@ body.is-centered .composer .answer-grid input.is-empty::placeholder {
   60% { transform: translateX(-2px); }
   80% { transform: translateX(2px); }
 }
+
+/* Pre-algebra and later. Black ink disappears into the black field, and a white
+   halo reads as a white font. Platinum sits with the steel line instead. */
+body.is-centered:not([data-play="roots"]) .log,
+body.is-centered:not([data-play="roots"]) .math:not(.fn-f):not(.fn-g),
+body.is-centered:not([data-play="roots"]) .math:not(.fn-f):not(.fn-g) .katex,
+body.is-centered:not([data-play="roots"]) .shape-ask:not([hidden]) {
+  color: #d2dbe6;
+  -webkit-text-stroke: 0;
+  text-shadow: none;
+}
+
+body.is-centered:not([data-play="roots"]) .math:not(.fn-f):not(.fn-g),
+body.is-centered:not([data-play="roots"]) .shape-ask:not([hidden]) {
+  filter: none;
+}
+
+body.is-centered:not([data-play="roots"]) .fig text {
+  fill: #d2dbe6;
+  stroke: none;
+}
+
+

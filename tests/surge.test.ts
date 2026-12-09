@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { MOMENTUM_SCALE, ringRadii, ringStage, setMomentumLevel, stepSurge, stepThird } from "../web/src/ui/motion";
+import { gyroVisibleRings, gyroWaveOffset, ringSpan } from "../web/src/ui/gyro";
+import { MOMENTUM_SCALE, gyroTilt, ringRadii, ringStage, setMomentumLevel, sideRingLayout, splitRings, stepSurge, stepThird } from "../web/src/ui/motion";
 import { freezePace, noteAnswer, paceNow, resetPace, thawPace } from "../web/src/ui/pace";
 
 describe("ring stages", () => {
@@ -19,8 +20,8 @@ describe("ring stages", () => {
     expect(ringStage(126)).toMatchObject({ fourth: true, fifth: true });
   });
 
-  it("makes easy 20% sooner and hard 10% later than these same gates", () => {
-    expect(MOMENTUM_SCALE.easy).toBe(0.8);
+  it("makes easy 30% sooner and hard 10% later than these same gates", () => {
+    expect(MOMENTUM_SCALE.easy).toBe(0.7);
     expect(MOMENTUM_SCALE.medium).toBe(1);
     expect(MOMENTUM_SCALE.hard).toBe(1.1);
     const easy = MOMENTUM_SCALE.easy;
@@ -96,6 +97,81 @@ describe("momentum ring geometry", () => {
     expect(ordered[4] - ordered[3]).toBeGreaterThan(0);
     expect(withFifth.r2).toBeLessThan(withoutOuterRings.r2);
     expect(withFifth.r3).toBeLessThan(withoutOuterRings.r3);
+  });
+});
+
+describe("side rings", () => {
+  it("keeps one centered set through exponents and splits from pre-algebra on", () => {
+    expect(splitRings(1)).toBe(false);
+    expect(splitRings(2)).toBe(false);
+    expect(splitRings(3)).toBe(true);
+    expect(splitRings(6)).toBe(true);
+  });
+
+  it("parks a cluster on each side and leaves the middle lane clear", () => {
+    for (const [width, height] of [
+      [1280, 800],
+      [390, 844],
+      [1920, 1080],
+    ] as const) {
+      const layout = sideRingLayout(width, height);
+      const lane = width * 0.17;
+      expect(layout.left.x + layout.reach + layout.halo).toBeLessThanOrEqual(width / 2 - lane + 0.01);
+      expect(layout.right.x - layout.reach - layout.halo).toBeGreaterThanOrEqual(width / 2 + lane - 0.01);
+      expect(layout.left.x - layout.reach).toBeGreaterThanOrEqual(12);
+      expect(layout.right.x + layout.reach).toBeLessThanOrEqual(width - 12);
+      expect(layout.right.x).toBeCloseTo(width - layout.left.x);
+      expect(layout.left.y).toBeCloseTo(height * 0.46);
+    }
+  });
+
+  it("starts with two wire rings and adds one for each later streak", () => {
+    expect(gyroVisibleRings(0, 0, 0)).toBe(2);
+    expect(gyroVisibleRings(0.03, 0, 0)).toBe(3);
+    expect(gyroVisibleRings(1, 0.5, 0)).toBe(4);
+    expect(gyroVisibleRings(1, 1, 1)).toBe(5);
+    expect(gyroVisibleRings(0.01, 1, 1)).toBe(4);
+  });
+
+  it("rides a sine along the gyro ring once the teeth are in", () => {
+    expect(gyroWaveOffset(0, 0, 0, 0)).toBe(0);
+    expect(gyroWaveOffset(0, 0.2, 0.04, 1)).toBe(0);
+    const crest = gyroWaveOffset(0, 1 / 12, 1, 0);
+    const trough = gyroWaveOffset(0, 0.25, 1, 0);
+    expect(crest).toBeGreaterThan(trough);
+    expect(trough).toBeGreaterThan(0);
+    expect(crest - trough).toBeGreaterThan(0.08);
+    expect(crest).toBeLessThan(0.14);
+    let previous = gyroWaveOffset(1, 0, 1, 0.4);
+    let biggestStep = 0;
+    for (let step = 1; step <= 72; step += 1) {
+      const next = gyroWaveOffset(1, step / 72, 1, 0.4);
+      biggestStep = Math.max(biggestStep, Math.abs(next - previous));
+      previous = next;
+    }
+    expect(biggestStep).toBeLessThan(0.04);
+  });
+
+  it("flattens a wire ring to its edge when the axis lies in the screen", () => {
+    const face = ringSpan({ x: 1, y: 0, z: 0 }, 0);
+    expect(face.x).toBeCloseTo(2, 5);
+    expect(face.y).toBeCloseTo(2, 5);
+    const flatX = ringSpan({ x: 1, y: 0, z: 0 }, Math.PI / 2);
+    expect(flatX.y).toBeLessThan(0.05);
+    expect(flatX.x).toBeGreaterThan(1.7);
+    const flatY = ringSpan({ x: 0, y: 1, z: 0 }, Math.PI / 2);
+    expect(flatY.x).toBeLessThan(0.05);
+    expect(flatY.y).toBeGreaterThan(1.7);
+  });
+
+  it("keeps every gyro ring tilted, so it reads as a wheel and not a disk or a line", () => {
+    for (let index = 0; index < 5; index += 1) {
+      for (let step = 0; step < 8; step += 1) {
+        const tilt = gyroTilt(index, step * 0.7);
+        expect(tilt).toBeGreaterThan(0.2);
+        expect(tilt).toBeLessThan(1.36);
+      }
+    }
   });
 });
 
