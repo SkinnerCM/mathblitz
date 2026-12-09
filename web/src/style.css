@@ -254,6 +254,20 @@ body:not(.is-centered) .choices:not(:empty) {
   text-align: center;
 }
 
+.welcome-credit {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  z-index: 4;
+  margin: 0;
+  text-align: center;
+  color: var(--dim);
+  font-size: 0.82rem;
+  letter-spacing: 0.08em;
+  pointer-events: none;
+}
+
 body:not(.is-centered):has(#scroll[data-mode="welcome"]) .composer {
   position: absolute;
   width: 1px;

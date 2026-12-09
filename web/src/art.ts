@@ -2,21 +2,21 @@ export const WELCOME_ART = `
            __            |
           |  |           |
           |  |           |
-     _____|  |_____      |      ______________
-    |              |     |     |              |
-     ‾‾‾‾‾|  |‾‾‾‾‾      |      ‾‾‾‾‾‾‾‾‾‾‾‾‾‾
+     _____|  |_____      |        __________
+    |              |     |       |          |
+     ‾‾‾‾‾|  |‾‾‾‾‾      |        ‾‾‾‾‾‾‾‾‾‾
           |  |           |
           |  |           |
            ‾‾            |
  ________________________|_______________________
                          |
-                         |            _
-       XXX    XXX        |           ( )
-        XXX  XXX         |            ‾
-          XXXX           |      |||||||||||||
-        XXX  XXX         |            _
-       XXX    XXX        |           ( )
-                         |            ‾
+                         |
+                         |
+                         |
+                         |
+                         |
+                         |
+                         |
                          |
 `;
 
@@ -38,6 +38,45 @@ function artLines(source: string): string[] {
 
 function cell(lines: string[], row: number, col: number): string {
   return lines[row]?.[col] ?? "";
+}
+
+/**
+ * Times sign centered under the plus. Each arm is a hollow bar:
+ * open space between the long edges, and a cap across each end.
+ */
+function addTimesSign(strokes: string[]): void {
+  const cx = 144;
+  const cy = 266;
+  const arm = 72;
+  const thick = 18;
+  const points: Array<[number, number]> = [
+    [-thick, -arm], [thick, -arm],
+    [thick, -thick], [arm, -thick], [arm, thick], [thick, thick],
+    [thick, arm], [-thick, arm],
+    [-thick, thick], [-arm, thick], [-arm, -thick], [-thick, -thick],
+  ];
+  const turn = Math.SQRT1_2;
+  const drawn = points.map(([x, y]) => [
+    Math.round(cx + x * turn - y * turn),
+    Math.round(cy + x * turn + y * turn),
+  ]);
+  const first = drawn[0];
+  if (!first) return;
+  const rest = drawn.slice(1).map(([x, y]) => `L ${x} ${y}`).join(" ");
+  strokes.push(`M ${first[0]} ${first[1]} ${rest} Z`);
+}
+
+/** Division centered on the minus, which the character grid cannot hit. */
+function addDivision(strokes: string[]): void {
+  const cx = 468;
+  const barTop = 243;
+  const barBottom = 261;
+  const barHalf = 54;
+  const radius = 12;
+  strokes.push(`M ${cx - barHalf} ${barTop} H ${cx + barHalf} V ${barBottom} H ${cx - barHalf} Z`);
+  for (const cy of [barTop - 18 - radius, barBottom + 18 + radius]) {
+    strokes.push(`M ${cx - radius} ${cy} A ${radius} ${radius} 0 1 1 ${cx + radius} ${cy} A ${radius} ${radius} 0 1 1 ${cx - radius} ${cy}`);
+  }
 }
 
 /** Turn the splash into fixed strokes so a font cannot shift the columns. */
@@ -87,24 +126,8 @@ export function welcomeArtGeometry(source = WELCOME_ART): WelcomeArtGeometry {
     }
   }
 
-  for (let row = 0; row < rows; row += 1) {
-    const line = lines[row] ?? "";
-    for (let col = 0; col < line.length; col += 1) {
-      const mark = line[col];
-      const x = col * CELL_W;
-      const y = row * CELL_H;
-      if (mark === "X") {
-        const inset = 2;
-        strokes.push(
-          `M ${x + inset} ${y + inset} L ${x + CELL_W - inset} ${y + CELL_H - inset} M ${x + CELL_W - inset} ${y + inset} L ${x + inset} ${y + CELL_H - inset}`,
-        );
-      } else if (mark === "(" || mark === ")") {
-        const bow = mark === "(" ? x + CELL_W * 0.28 : x + CELL_W * 0.72;
-        const edge = mark === "(" ? x + CELL_W * 0.78 : x + CELL_W * 0.22;
-        strokes.push(`M ${edge} ${y + 2} Q ${bow} ${y + CELL_H / 2} ${edge} ${y + CELL_H - 2}`);
-      }
-    }
-  }
+  addTimesSign(strokes);
+  addDivision(strokes);
 
   return { viewBox: `0 0 ${cols * CELL_W} ${rows * CELL_H}`, strokes };
 }
