@@ -64,6 +64,18 @@ describe("audio evolution selection", () => {
     expect(scheduleEvolution(3, 2)).toEqual({ index: 0, bridgeIndex: null, waitForLoopEnd: true });
   });
 
+  it("returns to gleam after the last loop and stays there", () => {
+    expect(scheduleEvolution(null, 12)).toEqual({ index: 0, bridgeIndex: null, waitForLoopEnd: false });
+    expect(scheduleEvolution(null, 14)).toEqual({ index: 0, bridgeIndex: null, waitForLoopEnd: false });
+    expect(scheduleEvolution(0, 12)).toEqual({ index: 0, bridgeIndex: null, waitForLoopEnd: false });
+    expect(scheduleEvolution(0, 14)).toEqual({ index: 0, bridgeIndex: null, waitForLoopEnd: false });
+    expect(scheduleEvolution(4, 11)).toEqual({ index: 4, bridgeIndex: null, waitForLoopEnd: false });
+    expect(scheduleEvolution(4, 12)).toEqual({ index: 5, bridgeIndex: 5, waitForLoopEnd: true });
+    expect(scheduleEvolution(2, 14)).toEqual({ index: 5, bridgeIndex: 5, waitForLoopEnd: true });
+    expect(scheduleEvolution(5, 12)).toEqual({ index: 0, bridgeIndex: null, waitForLoopEnd: true });
+    expect(scheduleEvolution(5, 14)).toEqual({ index: 0, bridgeIndex: null, waitForLoopEnd: true });
+  });
+
   it("keeps bridge and prefetch paths bounded to the catalog", () => {
     expect(bridgeFile(0)).toBeNull();
     expect(bridgeFile(1)).toBe("audio/evolutions/major/bridge-1.wav");

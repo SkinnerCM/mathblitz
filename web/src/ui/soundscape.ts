@@ -14,8 +14,6 @@ import { melodyNote, noteGapMs, padChord } from "./melody";
 
 let started = false;
 let hidden = false;
-let energy = 0;
-let tempo = 0;
 let awake = false;
 let tierLevel = 1;
 /** Highest unlocked tier. The bed follows this, not the topic currently on screen. */
@@ -339,7 +337,7 @@ export function resumeSound(): void {
     bedGain.connect(master);
     bedFilter = ctx.createBiquadFilter();
     bedFilter.type = "lowpass";
-    bedFilter.frequency.value = 1800;
+    bedFilter.frequency.value = 16000;
     bedFilter.Q.value = 0.55;
     bedFilter.connect(bedGain);
 
@@ -375,15 +373,11 @@ function followFade(): void {
   }
   if (heardAt === null) heardAt = now;
   const amount = appearAmount(now - heardAt);
-  const settled = 0.55 + energy * 0.35;
-  ramp(master.gain, settled * amount, now, 0.4);
-  const padLevel = hot ? 0.00001 : (0.01 + tempo * 0.012) * amount;
+  ramp(master.gain, 0.72 * amount, now, 0.4);
+  const padLevel = hot ? 0.00001 : 0.016 * amount;
   for (const gain of padGains) ramp(gain.gain, padLevel, now, 0.4);
-  if (bedGain) ramp(bedGain.gain, hot ? 0.78 + energy * 0.16 : 0.00001, now, 0.45);
-  if (bedFilter) {
-    const cutoff = 1400 + tempo * 3500 + energy * 1200;
-    bedFilter.frequency.setTargetAtTime(cutoff, now, 0.35);
-  }
+  if (bedGain) ramp(bedGain.gain, hot ? 0.86 : 0.00001, now, 0.45);
+  if (bedFilter) bedFilter.frequency.setTargetAtTime(16000, now, 0.35);
 }
 
 function pump(): void {
@@ -399,15 +393,15 @@ function pump(): void {
   const ctx = sharedContext();
   if (!ctx || !melodyBus) return;
   const now = ctx.currentTime;
-  const gap = noteGapMs(tempo) / 1000;
+  const gap = noteGapMs(0.5) / 1000;
   if (lastNoteAt === 0) lastNoteAt = now - gap;
   const horizon = now + 0.12;
   let placed = 0;
   while (lastNoteAt + gap <= horizon && placed < 2) {
     const when = Math.max(now + 0.02, lastNoteAt + gap);
-    const note = melodyNote(step, tempo, tierLevel);
+    const note = melodyNote(step, 0.5, tierLevel);
     const dur = Math.min(2.4, gap * 1.35 + 0.55);
-    const peak = 0.055 + tempo * 0.04;
+    const peak = 0.075;
     bell(ctx, melodyBus, when, note.hz, peak, dur);
     if (note.harmonyHz) bell(ctx, melodyBus, when + 0.04, note.harmonyHz, peak * 0.32, dur * 0.85);
     holdPad(Math.floor(step / 8), now);
@@ -424,8 +418,8 @@ export function setSound(
   nextTempo = 0,
   unlockedLevel = level,
 ): void {
-  energy = Math.min(1, Math.max(0, nextEnergy));
-  tempo = Math.min(1, Math.max(0, nextTempo));
+  void nextEnergy;
+  void nextTempo;
   awake = nextAwake;
   tierLevel = level;
   const opened = Number.isFinite(unlockedLevel) ? unlockedLevel : level;
