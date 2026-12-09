@@ -13,6 +13,8 @@
 
 * {
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: #3a3a3a #000000;
 }
 
 html,
@@ -22,40 +24,34 @@ body {
   overflow: hidden;
 }
 
-/* Chromium draws these. scrollbar-width would bring the thick Windows bar back. */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
+/* Older engines that still draw the WebKit bar. Current Edge ignores these. */
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
 
-::-webkit-scrollbar-track {
-  background: #000000;
-}
+  ::-webkit-scrollbar-track {
+    background: #000000;
+  }
 
-::-webkit-scrollbar-thumb {
-  background: #3a3a3a;
-  border-radius: 8px;
-}
+  ::-webkit-scrollbar-thumb {
+    background: #3a3a3a;
+    border-radius: 8px;
+  }
 
-::-webkit-scrollbar-thumb:hover {
-  background: #4a4a4a;
-}
+  ::-webkit-scrollbar-thumb:hover {
+    background: #4a4a4a;
+  }
 
-::-webkit-scrollbar-button {
-  width: 0;
-  height: 0;
-  display: none;
-}
+  ::-webkit-scrollbar-button {
+    width: 0;
+    height: 0;
+    display: none;
+  }
 
-::-webkit-scrollbar-corner {
-  background: #000000;
-}
-
-@supports not selector(::-webkit-scrollbar) {
-  html,
-  body {
-    scrollbar-width: thin;
-    scrollbar-color: #3a3a3a #000000;
+  ::-webkit-scrollbar-corner {
+    background: #000000;
   }
 }
 
@@ -192,6 +188,8 @@ body:not(.is-centered) .terminal {
   justify-items: stretch;
   overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #3a3a3a #000000;
 }
 
 body:not(.is-centered) .terminal > * {
