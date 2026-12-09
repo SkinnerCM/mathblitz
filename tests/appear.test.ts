@@ -11,7 +11,7 @@ describe("session fade", () => {
   });
 
   it("uses a twenty second fade", () => {
-    expect(APPEAR_SECONDS).toBe(20);
+    expect(APPEAR_SECONDS).toBe(24);
   });
 
   it("is fully present only at the end of the fade", () => {

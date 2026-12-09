@@ -107,10 +107,10 @@ interface Ember {
   warm: number;
 }
 
-/** One step of overdrive is about eighteen seconds of an already-high streak. There is no top. */
+/** One step of overdrive is about twenty-two seconds of an already-high streak. There is no top. */
 export function stepSurge(current: number, blazing: boolean, dt: number): number {
   if (dt <= 0) return current;
-  if (blazing) return current + dt / 18;
+  if (blazing) return current + dt / 21.6;
   return current * Math.exp(-dt / 9);
 }
 
@@ -128,8 +128,8 @@ export interface ThirdStep {
 export function stepThird(third: number, hold: number, ready: boolean, dt: number): ThirdStep {
   if (dt <= 0) return { third, hold };
   const nextHold = ready ? hold + dt : hold * Math.exp(-dt / 5);
-  const want = nextHold >= 3.5 ? 1 : 0;
-  const tau = want ? 8 : 2.6;
+  const want = nextHold >= 4.2 ? 1 : 0;
+  const tau = want ? 9.6 : 2.6;
   return {
     third: third + (want - third) * (1 - Math.exp(-dt / tau)),
     hold: nextHold,
@@ -2722,11 +2722,11 @@ function paintAmbient(now: number): void {
   const presence = appearAmount(elapsed);
   if (!still) {
     const heatRising = ambientTempo > sparkHeat;
-    sparkHeat += (ambientTempo - sparkHeat) * (1 - Math.exp(-dt / (heatRising ? 5.2 : 2.6)));
-    const hot = Math.max(0, (sparkHeat - 0.42) / 0.58);
+    sparkHeat += (ambientTempo - sparkHeat) * (1 - Math.exp(-dt / (heatRising ? 7.92 : 2.6)));
+    const hot = Math.max(0, (sparkHeat - 0.5) / 0.5);
     const sustainRising = hot > sustain;
-    sustain += (hot - sustain) * (1 - Math.exp(-dt / (sustainRising ? 9 : 4.5)));
-    const blazing = sustain > 0.38 && sparkHeat > 0.6;
+    sustain += (hot - sustain) * (1 - Math.exp(-dt / (sustainRising ? 15 : 4.5)));
+    const blazing = sustain > 0.46 && sparkHeat > 0.69;
     surge = stepSurge(surge, blazing, dt);
     const ringsGlowing = presence > 0.65 && sparkHeat > 0.78 && sustain > 0.55 && surge > 0.2;
     const stepped = stepThird(thirdIn, glowHold, ringsGlowing, dt);

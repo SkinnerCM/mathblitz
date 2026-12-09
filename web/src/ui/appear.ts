@@ -1,5 +1,5 @@
 /** How long the circles and the music take to arrive, in seconds. */
-export const APPEAR_SECONDS = 20;
+export const APPEAR_SECONDS = 24;
 
 /**
  * Presence of the session, from 0 to 1.
