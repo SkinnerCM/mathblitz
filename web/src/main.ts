@@ -508,7 +508,10 @@ function showWelcome(): void {
   const title = document.createElement("p");
   title.className = "welcome-title";
   title.textContent = "***Welcome to MathBlitz!!***";
-  scroll.append(banner, title);
+  const credit = document.createElement("p");
+  credit.className = "welcome-credit";
+  credit.textContent = "© 2026 Colin Skinner";
+  scroll.append(banner, title, credit);
   setChoices([]);
 }
 
