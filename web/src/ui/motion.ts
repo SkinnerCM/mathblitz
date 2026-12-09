@@ -1,5 +1,7 @@
 import type { Pt, VisualSpec } from "../types";
 import { appearAmount } from "./appear";
+import { paintGyro } from "./gyro";
+import { setPaceMomentum } from "./pace";
 
 const INK = "#d5dde6";
 const PAPER = "#e8eef6";
@@ -91,6 +93,9 @@ let fourthHold = 0;
 let fifthIn = 0;
 let fifthHold = 0;
 let ringSpin = 0;
+/** Precession of the right-hand rings. The left cluster stays in the screen plane. */
+let gyroRoll = 0;
+let gyroWobble = 0;
 let solidBudget = 0;
 let solids: Solid[] = [];
 let embers: Ember[] = [];
@@ -182,14 +187,15 @@ const MEDIUM_GATES = {
   fifth: 126,
 } as const;
 
-/** Easy is 20% sooner than medium. Hard is 10% later. Medium is unchanged. */
-export const MOMENTUM_SCALE = { easy: 0.8, medium: 1, hard: 1.1 } as const;
+/** Easy is 30% sooner than medium. Hard is 10% later. Medium is unchanged. */
+export const MOMENTUM_SCALE = { easy: 0.7, medium: 1, hard: 1.1 } as const;
 export type MomentumLevel = keyof typeof MOMENTUM_SCALE;
 
 let momentumScale: number = MOMENTUM_SCALE.medium;
 
 export function setMomentumLevel(level: MomentumLevel): void {
   momentumScale = MOMENTUM_SCALE[level];
+  setPaceMomentum(level);
 }
 
 export interface RingRadii {
@@ -206,6 +212,56 @@ export interface RingRadii {
  * As rings 4 and 5 arrive, 2 and 3 glide inward to 1/4 and 1/2
  * so 4 and 5 can take 3/4 and the edge.
  */
+/** Pre-algebra and every topic after it. Exponents still use the centered rings. */
+export function splitRings(level: number): boolean {
+  return Number.isFinite(level) && level >= 3;
+}
+
+export interface SideCluster {
+  x: number;
+  y: number;
+}
+
+export interface SideRingLayout {
+  left: SideCluster;
+  right: SideCluster;
+  /** Outermost ring radius. */
+  reach: number;
+  /** Heat may extend this far past the outer ring and still miss the middle. */
+  halo: number;
+}
+
+/**
+ * Two small clusters, one on each side. The middle lane stays empty
+ * so the problem and the answer sit in clear space.
+ */
+export function sideRingLayout(width: number, height: number): SideRingLayout {
+  const w = Math.max(1, width);
+  const h = Math.max(1, height);
+  const lane = w * 0.17;
+  const edge = 18;
+  const halo = Math.min(36, Math.max(8, w * 0.03));
+  const room = Math.max(16, (w * 0.5 - lane - halo - edge) / 2);
+  const reach = Math.min(w * 0.15, h * 0.26, room);
+  const y = h * 0.46;
+  const left = w * 0.5 - lane - halo - reach;
+  return {
+    left: { x: left, y },
+    right: { x: w - left, y },
+    reach,
+    halo,
+  };
+}
+
+/** Tilt of one gyro ring. It stays an ellipse, never a flat disk and never a line. */
+export function gyroTilt(index: number, phase: number): number {
+  const wobble = Math.sin(phase + index * 1.17) * 0.28;
+  const tilt = 0.48 + index * 0.2 + wobble;
+  if (tilt < 0.22) return 0.22;
+  if (tilt > 1.35) return 1.35;
+  return tilt;
+}
+
 export function ringRadii(r1: number, bound: number, fourthIn: number, fifthIn: number): RingRadii {
   const limit = Math.max(0, bound) * 0.4;
   const inner = Math.min(Math.max(0, r1), limit);
@@ -596,28 +652,61 @@ function canvasCss(ctx: CanvasRenderingContext2D): { width: number; height: numb
   return { width: Math.max(1, rect.width), height: Math.max(1, rect.height) };
 }
 
+/** Roots and arithmetic keep the paper labels. Later topics use platinum. */
+function laterInk(): boolean {
+  const play = document.body.dataset.play;
+  return Boolean(play && play !== "roots");
+}
+
+const PLATINUM = "#d2dbe6";
+
+function labelFade(ctx: CanvasRenderingContext2D, text: string, size: number): { px: number; fadeX: number; fadeY: number } {
+  const px = Math.max(16, Math.round(size));
+  ctx.save();
+  ctx.font = `600 ${px}px ${SANS}`;
+  const textWidth = ctx.measureText(text).width;
+  ctx.restore();
+  return { px, fadeX: textWidth / 2 + px * 1.05, fadeY: px * 0.95 };
+}
+
 function tag(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, size = 16, color = PAPER): void {
   if (!text) return;
-  const px = Math.max(16, Math.round(size));
+  const { px, fadeX, fadeY } = labelFade(ctx, text, size);
+  const platinum = laterInk() && color === PAPER;
   ctx.save();
   ctx.shadowBlur = 0;
   ctx.font = `600 ${px}px ${SANS}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  const width = ctx.measureText(text).width;
-  const padX = 6;
-  const padY = 4;
-  ctx.fillStyle = "rgba(0, 0, 0, 0.84)";
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(fadeX, fadeY);
+  const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+  glow.addColorStop(0, "rgba(0, 0, 0, 0.58)");
+  glow.addColorStop(0.22, "rgba(0, 0, 0, 0.36)");
+  glow.addColorStop(0.5, "rgba(0, 0, 0, 0.16)");
+  glow.addColorStop(0.78, "rgba(0, 0, 0, 0.05)");
+  glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+  ctx.fillStyle = glow;
   ctx.beginPath();
-  ctx.roundRect(x - width / 2 - padX, y - px / 2 - padY, width + padX * 2, px + padY * 2, 6);
+  ctx.arc(0, 0, 1, 0, Math.PI * 2);
   ctx.fill();
+  ctx.restore();
   ctx.lineJoin = "round";
   ctx.miterLimit = 2;
-  ctx.lineWidth = 5;
-  ctx.strokeStyle = "rgba(0, 0, 0, 0.92)";
-  ctx.strokeText(text, x, y);
-  ctx.fillStyle = color;
-  ctx.fillText(text, x, y);
+  if (platinum) {
+    ctx.lineWidth = Math.max(3, px * 0.08);
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.92)";
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = PLATINUM;
+    ctx.fillText(text, x, y);
+  } else {
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.92)";
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = color;
+    ctx.fillText(text, x, y);
+  }
   ctx.restore();
 }
 
@@ -1421,9 +1510,17 @@ function drawShape(
       ctx.stroke();
       ctx.restore();
       tag(ctx, spec.labels.base ?? "", cx, dimY + labelSize * 0.7, labelSize);
-      const beside = Math.max(labelSize * 0.95, halfBase + labelSize * 0.55);
-      const labelX = Math.min(width - labelSize, Math.max(labelSize, foot.x + beside));
-      tag(ctx, spec.labels.height ?? "", labelX, (apex.y + foot.y) / 2, labelSize);
+      const heightText = spec.labels.height ?? "";
+      const fade = labelFade(ctx, heightText, labelSize);
+      let along = alt * 0.5;
+      if (alt > 1 && halfBase > 1) {
+        const need = ((fade.fadeX + 8) / halfBase) * alt;
+        along = Math.max(along, need);
+      }
+      const topLimit = Math.min(alt * 0.82, Math.max(fade.fadeY * 0.35, alt * 0.28));
+      const bottomLimit = Math.max(topLimit, alt - fade.fadeY - 4);
+      along = Math.min(bottomLimit, Math.max(topLimit, along));
+      tag(ctx, heightText, foot.x, apex.y + along, labelSize);
     }
   }
   ctx.restore();
@@ -2525,6 +2622,32 @@ function overlapsProblem(x: number, y: number, reach: number, box: ProblemBox): 
   return Math.abs(x - box.cx) < box.hw + reach && Math.abs(y - box.cy) < box.hh + reach;
 }
 
+/** The problem, plus the open middle lane once the rings have moved to the sides. */
+function blockedBoxes(width: number, height: number): ProblemBox[] {
+  const boxes: ProblemBox[] = [];
+  const problem = problemBox();
+  if (problem) boxes.push(problem);
+  if (splitRings(ambientLevel)) {
+    boxes.push({
+      cx: width * 0.5,
+      cy: height * 0.46,
+      hw: width * 0.17,
+      hh: height * 0.42,
+    });
+  }
+  return boxes;
+}
+
+function overlapsAny(x: number, y: number, reach: number, boxes: ProblemBox[]): boolean {
+  return boxes.some((box) => overlapsProblem(x, y, reach, box));
+}
+
+function shoveOffAll(solid: Solid, reach: number, boxes: ProblemBox[]): void {
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (const box of boxes) shoveOffProblem(solid, reach, box);
+  }
+}
+
 /** Slide a shape to the nearest side of the problem and keep it moving that way. */
 function shoveOffProblem(solid: Solid, reach: number, box: ProblemBox): void {
   const hx = box.hw + reach;
@@ -2555,21 +2678,30 @@ function shoveOffProblem(solid: Solid, reach: number, box: ProblemBox): void {
 function spawnSolid(width: number, height: number, charge: number, evolved: boolean): void {
   const size = Math.random() < 0.45 ? 40 + Math.random() * 28 : 64 + Math.random() * 52;
   const reach = shapeReach(size);
-  const box = problemBox();
+  const boxes = blockedBoxes(width, height);
+  const split = splitRings(ambientLevel);
   let x = 0;
   let y = 0;
   let placed = false;
   for (let attempt = 0; attempt < 24; attempt += 1) {
-    x = reach + Math.random() * Math.max(1, width - reach * 2);
+    if (split) {
+      const band = Math.max(reach + 4, width * 0.3);
+      const onLeft = Math.random() < 0.5;
+      x = onLeft
+        ? reach + Math.random() * Math.max(1, band - reach * 2)
+        : width - band + Math.random() * Math.max(1, band - reach * 2);
+    } else {
+      x = reach + Math.random() * Math.max(1, width - reach * 2);
+    }
     y = reach + Math.random() * Math.max(1, height - reach * 2);
-    if (!box || !overlapsProblem(x, y, reach, box)) {
+    if (!overlapsAny(x, y, reach, boxes)) {
       placed = true;
       break;
     }
   }
   if (!placed) return;
-  const ox = box?.cx ?? width * 0.5;
-  const oy = box?.cy ?? height * 0.5;
+  const ox = width * 0.5;
+  const oy = height * 0.46;
   const away = Math.atan2(y - oy, x - ox);
   const speed = charge > 0.2 ? 14 + charge * 46 : 0;
   solids.push({
@@ -2621,6 +2753,7 @@ function drawMomentumRings(
   fourth: number,
   fifth: number,
   bound: number,
+  maxBloom = 130,
 ): void {
   const bright = Math.min(1, Math.max(0, white));
   const edge = Math.min(1, Math.max(0, teeth));
@@ -2663,7 +2796,7 @@ function drawMomentumRings(
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
     if (halo > 0.02) {
-      const reach = Math.min(130, 20 + halo * 22 + flare * 36);
+      const reach = Math.min(maxBloom, 20 + halo * 22 + flare * 36);
       const peak = Math.min(0.7, (0.08 + halo * 0.34 + Math.min(0.28, flare * 0.12)) * Math.min(1, 0.35 + local));
       bloom(rad, reach, peak);
     }
@@ -2710,7 +2843,7 @@ function drawMomentumRings(
     ctx.save();
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
-    bloom(rad, Math.min(90, 18 + flare * 24), shown * Math.min(0.42, 0.12 + flare * 0.06));
+    bloom(rad, Math.min(maxBloom, 18 + flare * 24), shown * Math.min(0.42, 0.12 + flare * 0.06));
     ctx.strokeStyle = "rgb(255, 255, 255)";
     ctx.shadowBlur = 0;
     ctx.globalAlpha = presence * shown * Math.min(0.8, 0.22 + flare * 0.1);
@@ -2732,7 +2865,7 @@ function drawMomentumRings(
     ctx.save();
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
-    bloom(ring3, Math.min(110, 24 + flare * 32), arrive * Math.min(0.55, 0.18 + flare * 0.08));
+    bloom(ring3, Math.min(maxBloom, 24 + flare * 32), arrive * Math.min(0.55, 0.18 + flare * 0.08));
     ctx.strokeStyle = "rgb(255, 255, 255)";
     ctx.shadowBlur = 0;
     ctx.globalAlpha = presence * arrive * Math.min(0.9, 0.28 + flare * 0.12);
@@ -2793,7 +2926,7 @@ function drawSolids(
   still: boolean,
 ): void {
   const keep: Solid[] = [];
-  const box = problemBox();
+  const boxes = blockedBoxes(window.innerWidth || 1, window.innerHeight || 1);
   for (const solid of solids) {
     solid.age += dt;
     if (!still) {
@@ -2802,7 +2935,7 @@ function drawSolids(
     }
     const evolved = solid.evolved;
     const swell = evolved ? 1 : 1 + (solid.age / solid.span) ** 2 * solid.charge * 1.35;
-    if (box) shoveOffProblem(solid, shapeReach(solid.size, swell), box);
+    shoveOffAll(solid, shapeReach(solid.size, swell), boxes);
     if (evolved) {
       if (solid.age >= 1.15) {
         if (!still) burstSolid(solid);
@@ -2894,6 +3027,8 @@ function paintAmbient(now: number): void {
     fifthIn = fifthStep.third;
     fifthHold = fifthStep.hold;
     ringSpin += dt * (0.06 + stage.white * 0.12 + stage.teeth * 0.4 + stage.glow * 0.9 + Math.min(surge, 3) * 0.8);
+    gyroRoll += dt * (0.22 + stage.white * 1.35 + stage.glow * 2.4 + Math.min(surge, 3) * 1.4);
+    gyroWobble += dt * (0.18 + stage.white * 0.9 + stage.glow * 1.5);
     solidBudget += (stage.shapes * 0.28 + Math.min(surge, 2) * 0.35) * dt;
     const room = Math.min(18, 6 + Math.floor(surge * 3));
     while (solidBudget >= 1 && solids.length < room) {
@@ -2954,25 +3089,65 @@ function paintAmbient(now: number): void {
   }
   ctx.restore();
   const stageNow = ringStage(shown);
-  const bound = Math.min(width, height);
-  const radius = bound * (0.2 + stageNow.white * 0.015 + stageNow.glow * 0.012);
-  drawMomentumRings(
-    ctx,
-    width * 0.5,
-    height * 0.42,
-    radius,
-    presence,
-    stageNow.white,
-    stageNow.teeth,
-    ringSpin,
-    still,
-    stageNow.glow,
-    surge,
-    thirdIn,
-    fourthIn,
-    fifthIn,
-    bound,
-  );
+  if (splitRings(ambientLevel)) {
+    const layout = sideRingLayout(width, height);
+    const sideBound = layout.reach / 0.4;
+    const sideRadius = layout.reach * 0.42;
+    drawMomentumRings(
+      ctx,
+      layout.left.x,
+      layout.left.y,
+      sideRadius,
+      presence,
+      stageNow.white,
+      stageNow.teeth,
+      ringSpin,
+      still,
+      stageNow.glow,
+      surge,
+      thirdIn,
+      fourthIn,
+      fifthIn,
+      sideBound,
+      layout.halo,
+    );
+    paintGyro(ctx, {
+      cx: layout.right.x,
+      cy: layout.right.y,
+      reach: layout.reach,
+      presence,
+      white: stageNow.white,
+      teeth: stageNow.teeth,
+      glow: stageNow.glow,
+      surge,
+      roll: gyroRoll,
+      wobble: gyroWobble,
+      third: thirdIn,
+      fourth: fourthIn,
+      fifth: fifthIn,
+      still,
+    });
+  } else {
+    const bound = Math.min(width, height);
+    const radius = bound * (0.2 + stageNow.white * 0.015 + stageNow.glow * 0.012);
+    drawMomentumRings(
+      ctx,
+      width * 0.5,
+      height * 0.42,
+      radius,
+      presence,
+      stageNow.white,
+      stageNow.teeth,
+      ringSpin,
+      still,
+      stageNow.glow,
+      surge,
+      thirdIn,
+      fourthIn,
+      fifthIn,
+      bound,
+    );
+  }
   drawSolids(ctx, presence, Math.max(stageNow.shapes, stageNow.glow * 0.35), still ? 0 : dt, still);
   drawEmbers(ctx, still ? 0 : dt, still);
 }
@@ -3002,6 +3177,8 @@ export function syncAmbient(level: number, driveEnergy = 0, awake = false, drive
     fifthIn = 0;
     fifthHold = 0;
     ringSpin = 0;
+    gyroRoll = 0;
+    gyroWobble = 0;
     solidBudget = 0;
     solids = [];
     embers = [];
