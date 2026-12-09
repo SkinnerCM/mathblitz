@@ -29,6 +29,8 @@ Open the URL Vite prints. `npm run build` writes a static site to `web/dist`. `n
 - At the menu, 1–4 are the four operations. 5–17 are the later topics once they unlock. Q quits. RESET twice clears the saved score.
 - Arithmetic (topics 1–4) explains Enter and B after the first two correct answers. After that, Enter grades the answer and moves straight to the next problem. A wrong answer stays on that problem, shakes it, and shows "try again" for a moment. B on an answer returns to the menu. An unlock asks for Y or N; Enter alone does not choose.
 - From topic 5 up there is no feedback text. A right answer glows green, plays a soft tone, and moves to the next problem. A wrong answer glows red and you try the same problem again. B or Esc on an empty answer returns to the menu. M on an empty answer mutes the sounds.
+- On the 35th correct answer since you last left the menu (or loaded the page), the music fades and the whole screen, score and corners included, falls into a single point at the centre over 4 s, like flat space sinking into a gravity well. It does not spin. Content is pulled in on gently curved paths and stretched toward the centre as it goes, and the fall speeds up until the last moment. Safari gets a plain smooth shrink without the warp. A card then reads "Congrats, you did 35 problems." "I'm done" returns to the menu. "What are you doing? Don't take it away" plays the fall in reverse in 2 s and play continues where it was, with the same music. Pick with the mouse, arrow keys and Enter, or 1 and 2. It happens once per run, and going back to the menu starts the count again. If that answer also unlocks a topic, the unlock question comes first. With reduced motion turned on, the screen fades instead of collapsing. The pause does not count as a stall, so your steady run, the rings and the music's pace carry on exactly where they were.
+- Arithmetic problems use a larger terminal font (about 22-26 px, depending on screen width), and the answer you type, the prompt and the cursor are the same size (`--problem-size` in `style.css`). Steady right answers at a good pace light up rings behind the problem. Two rings appear first, a third after 42 steady answers on medium, a fourth after 84 and a fifth after 126 (easy needs 20% fewer, hard 10% more). Rings 4 and 5 each spin opposite to the ring inside them. The rings squeeze closer together as new ones arrive, so all five stay on screen. A miss or a long stall resets the run.
 - Choice questions list their options as words with a short letter, for example "converges (C) or diverges (D)". You can type either the letter or the word.
 - Vector and matrix answers ask for the shape first (`2,1`, `2x1`, or `2 1`, each side 1–4) and then open a bracketed grid. Arrow keys, Tab, and Backspace move between cells. Enter grades the grid. A wrong shape is a wrong answer.
 - Division problems divide evenly. Arithmetic operands have exactly the number of digits you asked for (1–8, or 1–7 for multiplication).
@@ -56,6 +58,35 @@ From topic 5 up, questions are typeset with KaTeX and each one has a figure that
 
 Score, best score, and correct answers per topic are stored in `localStorage` under `mathblitz.v1`. An older save keeps its score and starts the solve counts at zero, so skipped topics lock again until the topic before them is solved.
 
+## Music
+
+The music fades in after a few correct answers (see Rules). It is bright, major-key ambient trance at 80 BPM, split into six looping sections called evolutions. The first three are in C major and the last three in G major, so the later stages lift up a fifth. Each loop is 8 bars (24 s), has a soft synth pulse in 8th notes with an accent on each beat, and rises and falls inside itself, so it can repeat for as long as you stay at that stage. When your highest unlocked topic crosses the next threshold, the current loop plays to the end of its bar. Then a two-bar bridge leads into the next evolution. The bridge into glow carries the key change from C to G.
+
+| Evolution | Key | Opens at topic level |
+| --- | --- | --- |
+| gleam | C major | 1 (Arithmetic) |
+| lift | C major | 3 (Pre-algebra) |
+| spire | C major | 6 (Geometry) |
+| glow | G major | 8 (Pre-calculus) |
+| crest | G major | 10 (Linear Algebra) |
+| aurora | G major | 12 (Vector Calculus) |
+
+If you jump several stages at once, only the bridge into the target plays. A score drop keeps the music where it is, and RESET returns it to gleam. Mute, a hidden tab, and the fade-in control the music the same way they control the sounds. Answering faster opens a filter on the loops and lifts them a little. If a file cannot load, the game falls back to the original synthesized bells and pad.
+
+The tracks are `web/public/audio/evolutions/major/{gleam,lift,spire,glow,crest,aurora}.wav` and `major/bridge-1.wav` to `major/bridge-5.wav` (bridge *n* leads into evolution *n*). All are mono, 22050 Hz, 16-bit WAV. They are rendered from code, not recorded. The renderer checks that every note stays in its key. To change them, edit `tools/render_evolutions.py` and run it from the repository root. It needs Python 3 and numpy, and it rewrites only the `major/` files.
+
+An earlier set in D dorian (drift, wake, current, depth, horizon and four bridges) is kept in `web/public/audio/evolutions/dorian/` and exported as `DORIAN_EVOLUTIONS`. The game does not play it yet. It is parked as a possible later evolution or a soundtrack choice.
+
+```
+python tools/render_evolutions.py
+```
+
+The renderer and `web/src/ui/evolutions.ts` must agree on BPM, loop length, and file names. The thresholds and scheduling live in `evolutions.ts`. `soundscape.ts` only loads and plays the files. Only the current loop and the next one are fetched. Streaming the tracks from a remote service (Mantice, issue #303) is a possible later step, and the evolution catalog is the place to swap in remote URLs.
+
+### Music credits
+
+The music was written for Math Blitz. It was composed under Colin Skinner's direction (keys, mood, structure and feedback) and generated in code by `tools/render_evolutions.py`, which was written with AI assistance (Grok). It contains no samples or recordings from anyone else. The tracks and the renderer are covered by this repository's MIT license, like the rest of the project. You may reuse them if you keep the copyright and license notice. Please credit "Music from Math Blitz by Colin Skinner" wherever you use them.
+
 ## Tests
 
 From this folder, `npm test` runs Vitest against `tests/` at the repository root. `npm run typecheck` runs `tsc --noEmit`. The tests cover generators across seeds, grading (including choice and matrix answers), progression, keeping answers out of the figures, and a scan of every topic's TeX for formatting mistakes.
@@ -66,3 +97,5 @@ Pure modules, safe to import from those tests:
 - `web/src/state/progression` — `TIERS`, `freshProgress`, `applyResult`, `unlockedTiers`, `highestUnlocked`
 - `web/src/generators` — `makeProblem`, `validateArithmeticOptions`
 - `web/src/check` — `gradeAnswer`, `normalize`, `parseShape`, `gradeMatrix`
+- `web/src/ui/singularity` — `TEASE_AT`, `createTease`, `resetTease`, `noteCorrect`, `teaseKeepsPlaying`
+- `web/src/ui/evolutions` — `EVOLUTIONS`, `DORIAN_EVOLUTIONS`, `evolutionIndexForLevel`, `scheduleEvolution`, `nextLoopBoundary`, `bridgeFile`, `evolutionAssetUrl`

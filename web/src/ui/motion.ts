@@ -64,6 +64,16 @@ let ambientLevel = 0;
 let ambientEnergy = 0;
 let ambientAwake = false;
 let ambientStopped = true;
+/** Paint is skipped, but the canvas and its last frame stay up. */
+let ambientPaused = false;
+
+export function pauseAmbient(): void {
+  ambientPaused = true;
+}
+
+export function resumeAmbient(): void {
+  ambientPaused = false;
+}
 let motes: Mote[] = [];
 let sparks: Spark[] = [];
 let sparkBudget = 0;
@@ -76,6 +86,10 @@ let surge = 0;
 let thirdIn = 0;
 /** How long the first two wheels have already been visible, fast, and glowing. */
 let glowHold = 0;
+let fourthIn = 0;
+let fourthHold = 0;
+let fifthIn = 0;
+let fifthHold = 0;
 let ringSpin = 0;
 let solidBudget = 0;
 let solids: Solid[] = [];
@@ -140,6 +154,10 @@ export interface RingStage {
   surge: boolean;
   /** The third ring may start its slow entrance. */
   third: boolean;
+  /** The fourth ring. One full third-ring span after the third. */
+  fourth: boolean;
+  /** The fifth ring. One more span after the fourth. */
+  fifth: boolean;
 }
 
 function ramp(value: number, start: number, end: number): number {
@@ -160,6 +178,8 @@ const MEDIUM_GATES = {
   shapes: 34,
   surge: 34,
   third: 42,
+  fourth: 84,
+  fifth: 126,
 } as const;
 
 /** Easy is 20% sooner than medium. Hard is 10% later. Medium is unchanged. */
@@ -170,6 +190,37 @@ let momentumScale: number = MOMENTUM_SCALE.medium;
 
 export function setMomentumLevel(level: MomentumLevel): void {
   momentumScale = MOMENTUM_SCALE[level];
+}
+
+export interface RingRadii {
+  r1: number;
+  r2: number;
+  r3: number;
+  r4: number;
+  r5: number;
+}
+
+/**
+ * Place every ring inside 0.40 of the short screen edge.
+ * With no outer rings, rings 2 and 3 sit at half and full span.
+ * As rings 4 and 5 arrive, 2 and 3 glide inward to 1/4 and 1/2
+ * so 4 and 5 can take 3/4 and the edge.
+ */
+export function ringRadii(r1: number, bound: number, fourthIn: number, fifthIn: number): RingRadii {
+  const limit = Math.max(0, bound) * 0.4;
+  const inner = Math.min(Math.max(0, r1), limit);
+  const span = limit - inner;
+  const fourth = Math.min(1, Math.max(0, fourthIn));
+  const fifth = Math.min(1, Math.max(0, fifthIn));
+  const progress = Math.min(1, fourth * 0.5 + fifth * 0.5);
+  const at = (start: number, end: number) => inner + span * (start + (end - start) * progress);
+  return {
+    r1: inner,
+    r2: at(0.5, 0.25),
+    r3: at(1, 0.5),
+    r4: at(1, 0.75),
+    r5: inner + span,
+  };
 }
 
 /**
@@ -190,6 +241,8 @@ export function ringStage(steady: number, scale = momentumScale): RingStage {
     shapes: ramp(steady, glowEnd, shapesEnd),
     surge: steady >= MEDIUM_GATES.surge * scale,
     third: steady >= MEDIUM_GATES.third * scale,
+    fourth: steady >= MEDIUM_GATES.fourth * scale,
+    fifth: steady >= MEDIUM_GATES.fifth * scale,
   };
 }
 
@@ -2565,6 +2618,9 @@ function drawMomentumRings(
   glow: number,
   overdrive: number,
   third: number,
+  fourth: number,
+  fifth: number,
+  bound: number,
 ): void {
   const bright = Math.min(1, Math.max(0, white));
   const edge = Math.min(1, Math.max(0, teeth));
@@ -2645,31 +2701,57 @@ function drawMomentumRings(
     }
     ctx.restore();
   };
-  paint(radius, alpha);
-  paint(radius * 1.35, alpha * 0.62);
-  if (third <= 0.02) return;
-  const outer = radius * 1.68;
-  const arrive = Math.min(1, third);
-  ctx.save();
-  ctx.lineJoin = "round";
-  ctx.lineCap = "round";
-  bloom(outer, Math.min(110, 24 + flare * 32), arrive * Math.min(0.55, 0.18 + flare * 0.08));
-  ctx.strokeStyle = "rgb(255, 255, 255)";
-  ctx.shadowBlur = 0;
-  ctx.globalAlpha = presence * arrive * Math.min(0.9, 0.28 + flare * 0.12);
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.arc(cx, cy, outer, 0, Math.PI * 2);
-  ctx.stroke();
-  const sweep = -spin * 0.42;
-  ctx.shadowBlur = 0;
-  ctx.globalAlpha = presence * arrive * Math.min(1, 0.55 + flare * 0.1);
-  ctx.lineWidth = 2.2;
-  ctx.strokeStyle = "rgb(255, 255, 255)";
-  ctx.beginPath();
-  ctx.arc(cx, cy, outer, sweep - 0.55, sweep + 0.55);
-  ctx.stroke();
-  ctx.restore();
+  const radii = ringRadii(radius, bound, fourth, fifth);
+  paint(radii.r1, alpha);
+  paint(radii.r2, alpha * 0.62);
+  const later = (amount: number, rad: number, sign: number) => {
+    if (amount <= 0.02) return;
+    const shown = Math.min(1, amount);
+    ctx.save();
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    bloom(rad, Math.min(90, 18 + flare * 24), shown * Math.min(0.42, 0.12 + flare * 0.06));
+    ctx.strokeStyle = "rgb(255, 255, 255)";
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = presence * shown * Math.min(0.8, 0.22 + flare * 0.1);
+    ctx.lineWidth = 1.15;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.stroke();
+    const arc = sign * spin * 0.42;
+    ctx.globalAlpha = presence * shown * Math.min(1, 0.5 + flare * 0.1);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, arc - 0.5, arc + 0.5);
+    ctx.stroke();
+    ctx.restore();
+  };
+  if (third > 0.02) {
+    const ring3 = radii.r3;
+    const arrive = Math.min(1, third);
+    ctx.save();
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    bloom(ring3, Math.min(110, 24 + flare * 32), arrive * Math.min(0.55, 0.18 + flare * 0.08));
+    ctx.strokeStyle = "rgb(255, 255, 255)";
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = presence * arrive * Math.min(0.9, 0.28 + flare * 0.12);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, ring3, 0, Math.PI * 2);
+    ctx.stroke();
+    const sweep = -spin * 0.42;
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = presence * arrive * Math.min(1, 0.55 + flare * 0.1);
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = "rgb(255, 255, 255)";
+    ctx.beginPath();
+    ctx.arc(cx, cy, ring3, sweep - 0.55, sweep + 0.55);
+    ctx.stroke();
+    ctx.restore();
+  }
+  later(fourth, radii.r4, 1);
+  later(fifth, radii.r5, -1);
 }
 
 function strokeSolid(
@@ -2803,6 +2885,14 @@ function paintAmbient(now: number): void {
     const stepped = stepThird(thirdIn, glowHold, ringsGlowing, dt);
     thirdIn = stepped.third;
     glowHold = stepped.hold;
+    const fourthReady = stage.fourth && presence > 0.65 && surge > 0.2;
+    const fourthStep = stepThird(fourthIn, fourthHold, fourthReady, dt);
+    fourthIn = fourthStep.third;
+    fourthHold = fourthStep.hold;
+    const fifthReady = stage.fifth && presence > 0.65 && surge > 0.2;
+    const fifthStep = stepThird(fifthIn, fifthHold, fifthReady, dt);
+    fifthIn = fifthStep.third;
+    fifthHold = fifthStep.hold;
     ringSpin += dt * (0.06 + stage.white * 0.12 + stage.teeth * 0.4 + stage.glow * 0.9 + Math.min(surge, 3) * 0.8);
     solidBudget += (stage.shapes * 0.28 + Math.min(surge, 2) * 0.35) * dt;
     const room = Math.min(18, 6 + Math.floor(surge * 3));
@@ -2863,9 +2953,9 @@ function paintAmbient(now: number): void {
     sparks = keep;
   }
   ctx.restore();
-  const breathe = still ? 0.5 : 0.5 + 0.5 * Math.sin(now / 1400);
   const stageNow = ringStage(shown);
-  const radius = Math.min(width, height) * (0.16 + breathe * 0.035 + stageNow.white * 0.02 + stageNow.glow * 0.015);
+  const bound = Math.min(width, height);
+  const radius = bound * (0.2 + stageNow.white * 0.015 + stageNow.glow * 0.012);
   drawMomentumRings(
     ctx,
     width * 0.5,
@@ -2879,6 +2969,9 @@ function paintAmbient(now: number): void {
     stageNow.glow,
     surge,
     thirdIn,
+    fourthIn,
+    fifthIn,
+    bound,
   );
   drawSolids(ctx, presence, Math.max(stageNow.shapes, stageNow.glow * 0.35), still ? 0 : dt, still);
   drawEmbers(ctx, still ? 0 : dt, still);
@@ -2891,6 +2984,7 @@ export function syncAmbient(level: number, driveEnergy = 0, awake = false, drive
   ambientAwake = awake;
   if (!ambientAwake) {
     ambientStopped = true;
+    ambientPaused = false;
     cancelAnimationFrame(ambientFrame);
     ambientCanvas?.remove();
     ambientCanvas = null;
@@ -2903,6 +2997,10 @@ export function syncAmbient(level: number, driveEnergy = 0, awake = false, drive
     surge = 0;
     thirdIn = 0;
     glowHold = 0;
+    fourthIn = 0;
+    fourthHold = 0;
+    fifthIn = 0;
+    fifthHold = 0;
     ringSpin = 0;
     solidBudget = 0;
     solids = [];
@@ -2928,7 +3026,7 @@ export function syncAmbient(level: number, driveEnergy = 0, awake = false, drive
     const loop = (now: number) => {
       if (ambientStopped || !ambientCanvas) return;
       ambientFrame = requestAnimationFrame(loop);
-      if (document.hidden) return;
+      if (document.hidden || ambientPaused) return;
       paintAmbient(now);
     };
     ambientFrame = requestAnimationFrame(loop);
