@@ -40,36 +40,6 @@ function context(): AudioContext | null {
 }
 
 /**
- * A very soft two-note fifth for a correct answer on an upper tier.
- * Same mute switch as the unlock chime. Failures are ignored.
- */
-export function playConfirmTone(): void {
-  if (muted) return;
-  try {
-    const ctx = context();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const notes = [523.25, 783.99];
-    for (let i = 0; i < notes.length; i += 1) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.value = notes[i] ?? 523.25;
-      const start = now + i * 0.07;
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(0.04, start + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.15);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(start + 0.16);
-    }
-  } catch {
-    /* a blocked audio device should not stop the next problem */
-  }
-}
-
-/**
  * A short rising chime for a first-time tier unlock.
  * Call it from the key handler that scored the answer so the browser allows audio.
  * Failures are ignored. A missing or blocked audio device must not stop the game.
