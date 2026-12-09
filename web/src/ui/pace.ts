@@ -8,6 +8,8 @@ export interface PaceSnapshot {
   tempo: number;
   /** The circles and the music have begun their fade. */
   bloom: boolean;
+  /** Right answers in a row at a steady pace, counted after the rings appear. */
+  steady: number;
 }
 
 /** What the player is solving. Digit count matters as much as the topic. */
@@ -37,6 +39,8 @@ let tempo = 0;
 let tempoTarget = 0;
 let solved = 0;
 let bloom = false;
+let steady = 0;
+let paceGap = 0;
 let lastTick = 0;
 let activeLevel = 1;
 let load: PaceLoad | null = null;
@@ -49,6 +53,8 @@ export function resetPace(): void {
   tempoTarget = 0;
   solved = 0;
   bloom = false;
+  steady = 0;
+  paceGap = 0;
   lastTick = 0;
   activeLevel = 1;
   load = null;
@@ -141,7 +147,26 @@ function clamp(value: number): number {
 }
 
 function snapshot(): PaceSnapshot {
-  return { energy, awake, tempo, bloom };
+  return { energy, awake, tempo, bloom, steady };
+}
+
+/**
+ * Count a right answer only after the rings are already up, and only while the
+ * gap stays near the pace of this run. A stall or a miss clears the run.
+ */
+function noteSteady(gap: number, tempo: number): void {
+  if (tempo < 0.45 || (paceGap > 0 && gap > paceGap * 2.2)) {
+    steady = 0;
+    paceGap = 0;
+    return;
+  }
+  if (paceGap === 0) {
+    steady = 1;
+    paceGap = gap;
+    return;
+  }
+  steady += 1;
+  paceGap = paceGap * 0.65 + gap * 0.35;
 }
 
 /** Buildup takes longer than a slowdown. Neither one jumps. */
@@ -177,6 +202,7 @@ export function noteAnswer(correct: boolean, level: number, now: number): PaceSn
   const dt = lastTick === 0 ? 0 : Math.min(0.5, (now - lastTick) / 1000);
   if (correct) {
     const prev = stamps.length > 0 ? stamps[stamps.length - 1] : undefined;
+    const ringsUp = bloom;
     stamps.push(now);
     solved += 1;
     if (solved >= 2) bloom = true;
@@ -185,11 +211,14 @@ export function noteAnswer(correct: boolean, level: number, now: number): PaceSn
       const speed = clamp(1 - (now - prev) / (window.quickMs * 1.5));
       energy = clamp(energy * 0.62 + speed * 0.5 + 0.08);
       tempoTarget = paceTempo(now - prev, load ?? loadFromLevel(level));
+      if (ringsUp) noteSteady(now - prev, tempoTarget);
     }
     if (!awake && quickRun(window.quickMs) >= 3) awake = true;
   } else {
     energy = clamp(energy - 0.22);
     tempoTarget = clamp(tempoTarget - 0.35);
+    steady = 0;
+    paceGap = 0;
     if (stamps.length > 0) stamps.pop();
   }
   easeTempo(dt);

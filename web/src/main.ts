@@ -17,7 +17,7 @@ import { applyResult, freshProgress, highestUnlocked, tierById, tierIsOpen, TIER
 import { clearProgress, keepSavedProgress, loadProgress, saveProgress } from "./state/storage";
 import type { Problem, TierId } from "./types";
 import { isMuted, playConfirmTone, playUnlockChime, toggleMute } from "./ui/chime";
-import { syncAmbient } from "./ui/motion";
+import { setMomentumLevel, syncAmbient, type MomentumLevel } from "./ui/motion";
 import { noteAnswer, paceNow, setPaceLoad, tickPace } from "./ui/pace";
 import { resumeSound, setSound, setSoundMuted } from "./ui/soundscape";
 import { loadKatex, mountMath } from "./ui/tex";
@@ -43,9 +43,15 @@ interface PlayContext {
   arithmetic?: ArithmeticOptions;
 }
 
+type LevelNext =
+  | { kind: "digits"; op: Exclude<Op, "div"> }
+  | { kind: "dividend" }
+  | { kind: "play"; tierId: TierId };
+
 type Phase =
   | { type: "welcome" }
   | { type: "menu" }
+  | { type: "ask-level"; title: string; next: LevelNext }
   | { type: "ask-digits"; op: Exclude<Op, "div"> }
   | { type: "ask-dividend" }
   | { type: "ask-divisor"; dividendDigits: number }
@@ -398,7 +404,7 @@ function followPace(): void {
   const state = tickPace(performance.now());
   document.body.classList.toggle("is-awake", state.awake);
   const level = playingLevel();
-  syncAmbient(level, state.energy, state.bloom, state.tempo);
+  syncAmbient(level, state.energy, state.bloom, state.steady);
   setSound(state.energy, state.bloom, level, state.tempo);
   syncMuteButton();
 }
@@ -549,6 +555,24 @@ function showMenu(note = ""): void {
   setPresentation(null);
   renderVisual(stage, undefined);
   showFrame(note ? `${menuText()}\n\n${note}` : menuText());
+  setChoices([]);
+}
+
+function askLevel(title: string, next: LevelNext, note = ""): void {
+  phase = { type: "ask-level", title, next };
+  setPresentation(null);
+  renderVisual(stage, undefined);
+  const body = [
+    title,
+    "",
+    "What level do you want?",
+    "1) Easy",
+    "2) Medium",
+    "3) Hard",
+    "",
+    "Enter 1, 2, or 3, or B for the menu.",
+  ].join("\n");
+  showFrame(note ? `${note}\n\n${body}` : body);
   setChoices([]);
 }
 
@@ -807,16 +831,37 @@ function handleMenu(raw: string): void {
     return;
   }
   const n = Number(cmd);
-  if (n === 1) return askDigits("add");
-  if (n === 2) return askDigits("sub");
-  if (n === 3) return askDigits("mul");
-  if (n === 4) return askDividend();
+  if (n === 1) return askLevel("Addition", { kind: "digits", op: "add" });
+  if (n === 2) return askLevel("Subtraction", { kind: "digits", op: "sub" });
+  if (n === 3) return askLevel("Multiplication", { kind: "digits", op: "mul" });
+  if (n === 4) return askLevel("Division", { kind: "dividend" });
   const tier = TIERS[n - 4];
   if (!tier || n < 5 || !tierIsOpen(progress, tier)) {
     showMenu("Please enter a menu number, Q to quit, or RESET.");
     return;
   }
-  startPlay({ tierId: tier.id });
+  askLevel(tier.title, { kind: "play", tierId: tier.id });
+}
+
+function momentumChoice(raw: string): MomentumLevel | null {
+  const n = readWholeNumber(raw);
+  if (n === 1) return "easy";
+  if (n === 2) return "medium";
+  if (n === 3) return "hard";
+  return null;
+}
+
+function handleLevel(raw: string, current: Extract<Phase, { type: "ask-level" }>): void {
+  if (raw.trim().toLowerCase() === "b") return showMenu();
+  const level = momentumChoice(raw);
+  if (!level) {
+    askLevel(current.title, current.next, "Enter 1, 2, or 3, or B for the menu.");
+    return;
+  }
+  setMomentumLevel(level);
+  if (current.next.kind === "digits") return askDigits(current.next.op);
+  if (current.next.kind === "dividend") return askDividend();
+  startPlay({ tierId: current.next.tierId });
 }
 
 function readWholeNumber(raw: string): number | null {
@@ -1056,6 +1101,9 @@ function handle(raw: string): void {
       return;
     case "menu":
       handleMenu(raw);
+      return;
+    case "ask-level":
+      handleLevel(raw, phase);
       return;
     case "ask-digits":
       handleDigits(raw, phase.op);
