@@ -1,6 +1,6 @@
 import "./style.css";
 import { mountWelcomeArt } from "./art";
-import { ARITHMETIC_GREETING } from "./generators/format";
+import { ARITHMETIC_GREETING, HINT_PI, HINT_ROOT } from "./generators/format";
 import { gradeAnswer, gradeMatrix, parseShape } from "./check";
 import {
   ADD_DIGIT_MAX,
@@ -14,9 +14,9 @@ import {
 } from "./generators";
 import { mulberry32, type Rng } from "./rng";
 import { applyResult, freshProgress, highestUnlocked, tierById, tierIsOpen, TIERS, unlockedTiers, withFullUnlock, type Progress, type Tier } from "./state/progression";
-import { clearProgress, keepSavedProgress, loadProgress, saveProgress } from "./state/storage";
+import { clearProgress, keepSavedProgress, loadProgress, loadSingularitySeen, markSingularitySeen, saveProgress } from "./state/storage";
 import type { Problem, TierId } from "./types";
-import { isMuted, playConfirmTone, playUnlockChime, toggleMute } from "./ui/chime";
+import { isMuted, playUnlockChime, toggleMute } from "./ui/chime";
 import { pauseAmbient, resumeAmbient, setMomentumLevel, syncAmbient, type MomentumLevel } from "./ui/motion";
 import { freezePace, noteAnswer, paceNow, setPaceLoad, thawPace, tickPace } from "./ui/pace";
 import {
@@ -76,7 +76,7 @@ let phase: Phase = { type: "welcome" };
 let hudText = "";
 let glowLock = false;
 let glowTimer = 0;
-let tease: TeaseState = createTease();
+let tease: TeaseState = createTease(loadSingularitySeen());
 /** The 35th correct is in hand. Secret Y/N, when it opened on that answer, runs first. */
 let teaseDue = false;
 let teaseAfterSecret = false;
@@ -86,6 +86,8 @@ let teaseTimer = 0;
 let teaseCard: HTMLElement | null = null;
 let teaseResume: (() => void) | null = null;
 let missTimer = 0;
+let tipTimer = 0;
+const TYPE_TIP_MS = 3200;
 /** Correct arithmetic answers that still showed the Enter / B note. */
 let arithmeticCoached = 0;
 /** Arithmetic problems dealt this session. The greeting leaves on the fourth. */
@@ -200,7 +202,7 @@ function presentPrompt(problem: Problem, withHint: boolean): string {
     const last = text.lastIndexOf(hint);
     if (first >= 0 && last > first) text = text.slice(0, last).trimEnd();
   }
-  const showHint = withHint && problem.tierId !== "arithmetic";
+  const showHint = withHint && problem.tierId !== "arithmetic" && hint !== HINT_PI && hint !== HINT_ROOT;
   if (showHint && hint) text = `${text}\n\n${hint}`;
   return text;
 }
@@ -332,26 +334,42 @@ function showArithmetic(stack: string): void {
 }
 
 function showProblem(problem: Problem, withHint = false): void {
-  if (showTexQuestion(problem)) return;
-  const prompt = presentPrompt(problem, withHint);
-  const lead = `${ARITHMETIC_GREETING}\n\n`;
-  if (problem.tierId === "arithmetic" && prompt.startsWith(lead)) {
-    showArithmetic(prompt.slice(lead.length));
-    return;
+  if (!showTexQuestion(problem)) {
+    const prompt = presentPrompt(problem, withHint);
+    const lead = `${ARITHMETIC_GREETING}\n\n`;
+    if (problem.tierId === "arithmetic" && prompt.startsWith(lead)) {
+      showArithmetic(prompt.slice(lead.length));
+    } else {
+      const replacement = shownQuestion(problem);
+      if (replacement === null) {
+        showFrame(presentPrompt(problem, withHint));
+      } else {
+        const hint = withHint ? problem.formatHint.trim() : "";
+        const sticky = hint === HINT_PI || hint === HINT_ROOT ? "" : hint;
+        const text = [replacement, sticky].filter(Boolean).join("\n\n");
+        if (text) showFrame(text);
+        else {
+          form.classList.remove("is-under-stack");
+          scroll.dataset.mode = "prompt";
+          scroll.replaceChildren();
+        }
+      }
+    }
   }
-  const replacement = shownQuestion(problem);
-  if (replacement === null) {
-    showFrame(presentPrompt(problem, withHint));
-    return;
-  }
-  const hint = withHint ? problem.formatHint.trim() : "";
-  const text = [replacement, hint].filter(Boolean).join("\n\n");
-  if (text) showFrame(text);
-  else {
-    form.classList.remove("is-under-stack");
-    scroll.dataset.mode = "prompt";
-    scroll.replaceChildren();
-  }
+  flashTypeTip(problem);
+}
+
+/** A short typing note under the question. It leaves on its own. */
+function flashTypeTip(problem: Problem): void {
+  window.clearTimeout(tipTimer);
+  const hint = problem.formatHint.trim();
+  if (hint !== HINT_PI && hint !== HINT_ROOT) return;
+  const note = document.createElement("p");
+  note.className = "type-tip";
+  note.setAttribute("role", "status");
+  note.textContent = hint;
+  scroll.append(note);
+  tipTimer = window.setTimeout(() => note.remove(), TYPE_TIP_MS);
 }
 
 function setChoices(choices: { label: string; submit: string }[]): void {
@@ -576,7 +594,7 @@ function menuText(): string {
 function showMenu(note = ""): void {
   clearGlow();
   dismissSingularity();
-  tease = resetTease();
+  tease = resetTease(tease);
   teaseDue = false;
   teaseAfterSecret = false;
   phase = { type: "menu" };
@@ -787,6 +805,7 @@ function startPlay(ctx: PlayContext, problem?: Problem): void {
   exposeQuestion(next);
   setChoices([]);
   if (next.matrix) showShapeStep();
+  else input.focus({ preventScroll: true });
 }
 
 function award(correct: boolean): ReturnType<typeof applyResult>["unlocked"] {
@@ -795,7 +814,10 @@ function award(correct: boolean): ReturnType<typeof applyResult>["unlocked"] {
   if (correct) {
     const counted = noteCorrect(tease);
     tease = counted.state;
-    if (counted.fire) teaseDue = true;
+    if (counted.fire) {
+      teaseDue = true;
+      if (!testMode) markSingularitySeen();
+    }
   }
   const result = applyResult(progress, correct, playingTierId());
   progress = result.progress;
@@ -972,7 +994,6 @@ function cueAnswer(correct: boolean, current: Extract<Phase, { type: "answer" }>
   document.body.classList.remove("is-right", "is-wrong");
   void document.body.offsetWidth;
   document.body.classList.add(correct ? "is-right" : "is-wrong");
-  if (correct) playConfirmTone();
   glowTimer = window.setTimeout(() => {
     const sameProblem = phase.type === "answer" && phase.problem === current.problem;
     clearGlow();
@@ -1571,6 +1592,13 @@ function refocusCommand(event: Event): void {
 document.addEventListener("pointerdown", refocusCommand, true);
 document.addEventListener("mousedown", refocusCommand, true);
 document.addEventListener("click", refocusCommand, true);
+document.addEventListener("focusin", (event) => {
+  if (phase.type !== "answer" || singularityLock) return;
+  const target = event.target;
+  if (target === input) return;
+  if (target instanceof Element && target.closest("#cmd, .answer-grid, .singularity-card")) return;
+  input.focus({ preventScroll: true });
+});
 document.addEventListener("click", (event) => {
   if (phase.type !== "welcome") return;
   // Enter already clicks the submit button. Ignore that click so it does not submit twice.
