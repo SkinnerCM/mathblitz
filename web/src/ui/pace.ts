@@ -44,6 +44,8 @@ let paceGap = 0;
 let lastTick = 0;
 let activeLevel = 1;
 let load: PaceLoad | null = null;
+/** Set while the singularity holds the clock. Null means the clock is running. */
+let paceFrozenAt: number | null = null;
 
 export function resetPace(): void {
   stamps = [];
@@ -58,6 +60,28 @@ export function resetPace(): void {
   lastTick = 0;
   activeLevel = 1;
   load = null;
+  paceFrozenAt = null;
+}
+
+/**
+ * Hold tempo and the steady-answer clock. `thawPace` shifts every stored
+ * timestamp forward by the paused span, so the gap is not a stall.
+ */
+export function freezePace(now: number): PaceSnapshot {
+  if (paceFrozenAt === null) paceFrozenAt = now;
+  return snapshot();
+}
+
+/** Release a freeze started at an earlier `now`. A second call is a no-op. */
+export function thawPace(now: number): PaceSnapshot {
+  if (paceFrozenAt === null) return snapshot();
+  const delta = now - paceFrozenAt;
+  paceFrozenAt = null;
+  if (delta > 0) {
+    for (let index = 0; index < stamps.length; index += 1) stamps[index] += delta;
+    if (lastTick > 0) lastTick += delta;
+  }
+  return snapshot();
 }
 
 /** Remember the problem on screen so a hard one can be fluent without being fast. */
@@ -228,6 +252,7 @@ export function noteAnswer(correct: boolean, level: number, now: number): PaceSn
 
 /** Ease energy down during a pause. Once awake, the session stays awake. */
 export function tickPace(now: number): PaceSnapshot {
+  if (paceFrozenAt !== null) return snapshot();
   const last = stamps.length > 0 ? stamps[stamps.length - 1] : undefined;
   const dt = lastTick === 0 ? 0 : Math.min(0.5, (now - lastTick) / 1000);
   const window = currentWindow();
