@@ -2,19 +2,79 @@ import type { ChoiceOption, ChoiceSpec, Problem } from "./types";
 
 export type Grade = "correct" | "incorrect" | "invalid";
 
-/** Lowercase, strip spaces and parentheses, map √ and unicode minus. */
+/** Lowercase, strip spaces and parentheses, map √, π, and unicode minus. */
 export function normalize(raw: string): string {
   return raw
     .trim()
     .toLowerCase()
     .replace(/\u2212/g, "-")
     .replace(/√/g, "sqrt")
+    .replace(/π/g, "pi")
     .replace(/\s+/g, "")
     .replace(/[()]/g, "");
 }
 
 const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
 const FRACTION = /^[+-]?\d+\/[+-]?\d+$/;
+const SYMBOL = /pi|sqrt|root/;
+
+/**
+ * `root` and `sqrt` apply to the next value. Multiply and divide run left to
+ * right, so `root3/2` is √3 / 2 and `15pi` is 15π.
+ */
+function parseSymbolic(token: string): number | null {
+  const text = token.replace(/[×·*]/g, "*");
+  let i = 0;
+
+  const parseFactor = (depth: number): number | null => {
+    if (depth > 8) return null;
+    if (text[i] === "+") {
+      i += 1;
+      return parseFactor(depth + 1);
+    }
+    if (text[i] === "-") {
+      i += 1;
+      const value = parseFactor(depth + 1);
+      return value === null ? null : -value;
+    }
+    if (text.startsWith("sqrt", i) || text.startsWith("root", i)) {
+      i += 4;
+      const inner = parseFactor(depth + 1);
+      if (inner === null || inner < 0) return null;
+      return Math.sqrt(inner);
+    }
+    if (text.startsWith("pi", i)) {
+      i += 2;
+      return Math.PI;
+    }
+    const match = /^(?:\d+\.?\d*|\.\d+)/.exec(text.slice(i));
+    if (!match) return null;
+    i += match[0].length;
+    const value = Number(match[0]);
+    return Number.isFinite(value) ? value : null;
+  };
+
+  let value = parseFactor(0);
+  if (value === null) return null;
+  while (i < text.length) {
+    const op = text[i] ?? "";
+    if (op === "*" || op === "/") {
+      i += 1;
+      const right = parseFactor(0);
+      if (right === null || (op === "/" && right === 0)) return null;
+      value = op === "/" ? value / right : value * right;
+      continue;
+    }
+    const implicit =
+      /[\d.]/.test(op) || text.startsWith("pi", i) || text.startsWith("root", i) || text.startsWith("sqrt", i);
+    if (!implicit) break;
+    const right = parseFactor(0);
+    if (right === null) return null;
+    value *= right;
+  }
+  if (i !== text.length || !Number.isFinite(value)) return null;
+  return value;
+}
 
 export function parseNumeric(raw: string): number | null {
   const token = normalize(raw);
@@ -27,9 +87,12 @@ export function parseNumeric(raw: string): number | null {
     }
     return numerator / denominator;
   }
-  if (!NUMBER.test(token)) return null;
-  const value = Number(token);
-  return Number.isFinite(value) ? value : null;
+  if (NUMBER.test(token)) {
+    const value = Number(token);
+    return Number.isFinite(value) ? value : null;
+  }
+  if (!SYMBOL.test(token)) return null;
+  return parseSymbolic(token);
 }
 
 function splitParts(raw: string, count: number): string[] {
@@ -41,10 +104,15 @@ function splitParts(raw: string, count: number): string[] {
     .filter((part) => part.length > 0);
 }
 
-function closeEnough(got: number, want: number, tolerance: number): boolean {
+function closeEnough(got: number, want: number, tolerance: number, symbolSlack: boolean): boolean {
   if (!Number.isFinite(got) || !Number.isFinite(want)) return false;
-  if (tolerance <= 0) return got === want;
-  return Math.abs(got - want) <= tolerance + 1e-9;
+  if (tolerance > 0) return Math.abs(got - want) <= tolerance + 1e-9;
+  if (symbolSlack) return Math.abs(got - want) <= 1e-9;
+  return got === want;
+}
+
+function usesSymbol(raw: string): boolean {
+  return /pi|π|√|sqrt|root/i.test(raw);
 }
 
 /**
@@ -99,7 +167,9 @@ export function gradeAnswer(problem: Problem, raw: string): Grade {
   const expectsIntegers = problem.tolerance <= 0 && expected.every((value) => Number.isInteger(value));
   if (expectsIntegers && numbers.some((value) => !Number.isInteger(value))) return "invalid";
 
-  const ok = numbers.every((value, index) => closeEnough(value, expected[index] ?? Number.NaN, problem.tolerance));
+  const ok = numbers.every((value, index) =>
+    closeEnough(value, expected[index] ?? Number.NaN, problem.tolerance, usesSymbol(parts[index] ?? "")),
+  );
   return ok ? "correct" : "incorrect";
 }
 

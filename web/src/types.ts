@@ -87,10 +87,10 @@ export interface Problem {
   tierId: TierId;
   prompt: string;
   answer: number | number[];
-  /** Absolute error allowed. 0 means the parsed value must be an integer equal to the answer. */
+  /** Absolute error allowed. 0 requires an exact match. When every answer is an integer, a non-integer input is invalid. */
   tolerance: number;
   formatHint: string;
-  /** Extra spellings, compared after normalize() (sqrt, fractions, ignored spaces). */
+  /** Extra spellings, compared after normalize() (sqrt, root, pi, fractions, ignored spaces). */
   accept?: string[];
   visual?: VisualSpec;
   /** Operands or source numbers, in the order a test can recompute from. */
