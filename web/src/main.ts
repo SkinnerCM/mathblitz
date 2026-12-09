@@ -17,9 +17,20 @@ import { applyResult, freshProgress, highestUnlocked, tierById, tierIsOpen, TIER
 import { clearProgress, keepSavedProgress, loadProgress, saveProgress } from "./state/storage";
 import type { Problem, TierId } from "./types";
 import { isMuted, playConfirmTone, playUnlockChime, toggleMute } from "./ui/chime";
-import { setMomentumLevel, syncAmbient, type MomentumLevel } from "./ui/motion";
-import { noteAnswer, paceNow, setPaceLoad, tickPace } from "./ui/pace";
-import { resumeSound, setSound, setSoundMuted } from "./ui/soundscape";
+import { pauseAmbient, resumeAmbient, setMomentumLevel, syncAmbient, type MomentumLevel } from "./ui/motion";
+import { freezePace, noteAnswer, paceNow, setPaceLoad, thawPace, tickPace } from "./ui/pace";
+import {
+  createTease,
+  noteCorrect,
+  resetTease,
+  SINGULARITY_SPIT_MS,
+  SINGULARITY_SUCK_MS,
+  suckFrame,
+  teaseKeepsPlaying,
+  type TeaseChoice,
+  type TeaseState,
+} from "./ui/singularity";
+import { resumeSound, setBedSuspended, setSound, setSoundMuted } from "./ui/soundscape";
 import { loadKatex, mountMath } from "./ui/tex";
 import { renderVisual } from "./ui/visuals";
 
@@ -65,6 +76,15 @@ let phase: Phase = { type: "welcome" };
 let hudText = "";
 let glowLock = false;
 let glowTimer = 0;
+let tease: TeaseState = createTease();
+/** The 35th correct is in hand. Secret Y/N, when it opened on that answer, runs first. */
+let teaseDue = false;
+let teaseAfterSecret = false;
+let singularityLock = false;
+let teaseChosen = false;
+let teaseTimer = 0;
+let teaseCard: HTMLElement | null = null;
+let teaseResume: (() => void) | null = null;
 let missTimer = 0;
 /** Correct arithmetic answers that still showed the Enter / B note. */
 let arithmeticCoached = 0;
@@ -372,6 +392,10 @@ function renderChrome(): void {
   if (document.body.classList.contains("is-secret")) classes.push("is-secret");
   if (document.body.classList.contains("is-right")) classes.push("is-right");
   if (document.body.classList.contains("is-wrong")) classes.push("is-wrong");
+  if (document.body.classList.contains("is-singularity")) classes.push("is-singularity");
+  if (document.body.classList.contains("is-sucked")) classes.push("is-sucked");
+  if (document.body.classList.contains("is-returning")) classes.push("is-returning");
+  if (document.body.classList.contains("pinch-ok")) classes.push("pinch-ok");
   if (paceNow().awake) classes.push("is-awake");
   document.body.className = classes.join(" ");
   followPace();
@@ -405,7 +429,7 @@ function followPace(): void {
   document.body.classList.toggle("is-awake", state.awake);
   const level = playingLevel();
   syncAmbient(level, state.energy, state.bloom, state.steady);
-  setSound(state.energy, state.bloom, level, state.tempo);
+  setSound(state.energy, state.bloom, level, state.tempo, highestUnlocked(progress).level);
   syncMuteButton();
 }
 
@@ -551,6 +575,10 @@ function menuText(): string {
 
 function showMenu(note = ""): void {
   clearGlow();
+  dismissSingularity();
+  tease = resetTease();
+  teaseDue = false;
+  teaseAfterSecret = false;
   phase = { type: "menu" };
   setPresentation(null);
   renderVisual(stage, undefined);
@@ -764,6 +792,11 @@ function startPlay(ctx: PlayContext, problem?: Problem): void {
 function award(correct: boolean): ReturnType<typeof applyResult>["unlocked"] {
   syncPaceLoad();
   noteAnswer(correct, playingLevel(), performance.now());
+  if (correct) {
+    const counted = noteCorrect(tease);
+    tease = counted.state;
+    if (counted.fire) teaseDue = true;
+  }
   const result = applyResult(progress, correct, playingTierId());
   progress = result.progress;
   saveProgress(progress);
@@ -952,14 +985,7 @@ function cueAnswer(correct: boolean, current: Extract<Phase, { type: "answer" }>
 
 function settleGrade(correct: boolean, current: Extract<Phase, { type: "answer" }>): void {
   const unlocked = award(correct);
-  const tier = unlocked[0];
-  if (tier && !testMode) {
-    phase = { type: "secret", tier, ctx: current.ctx };
-    showSecret(tier, false);
-    playUnlockChime();
-    return;
-  }
-  cueAnswer(correct, current);
+  offerSecretOrTease(unlocked, current.ctx, () => cueAnswer(correct, current));
 }
 
 function handleAnswer(raw: string, current: Extract<Phase, { type: "answer" }>): void {
@@ -987,18 +1013,15 @@ function handleAnswer(raw: string, current: Extract<Phase, { type: "answer" }>):
     return;
   }
   const unlocked = award(grade === "correct");
-  const tier = unlocked[0];
-  if (tier && !testMode) {
-    phase = { type: "secret", tier, ctx: current.ctx };
-    showSecret(tier, false);
-    playUnlockChime();
-    return;
-  }
+  offerSecretOrTease(unlocked, current.ctx, () => finishAnswer(grade === "correct", current, raw));
+}
+
+function finishAnswer(correct: boolean, current: Extract<Phase, { type: "answer" }>, raw: string): void {
   if (upperTier(current.problem.tierId)) {
-    cueAnswer(grade === "correct", current);
+    cueAnswer(correct, current);
     return;
   }
-  if (grade === "correct" && arithmeticCoached < 2) {
+  if (correct && arithmeticCoached < 2) {
     arithmeticCoached += 1;
     phase = { type: "feedback", problem: current.problem, ctx: current.ctx, correct: true };
     showFrame(`You answered ${raw.trim()} — Correct.\n\nEnter for another problem. B for the menu.`);
@@ -1006,7 +1029,7 @@ function handleAnswer(raw: string, current: Extract<Phase, { type: "answer" }>):
     renderVisual(stage, undefined);
     return;
   }
-  if (grade === "correct") {
+  if (correct) {
     startPlay(current.ctx);
     return;
   }
@@ -1059,15 +1082,352 @@ function handleSecret(raw: string, current: Extract<Phase, { type: "secret" }>):
   }
   if (cmd === "y" || cmd === "yes") {
     clearSecret();
-    startPlay({ tierId: current.tier.id });
+    resumeAfterSecret(() => startPlay({ tierId: current.tier.id }));
     return;
   }
   if (cmd === "n" || cmd === "no") {
     clearSecret();
-    startPlay(current.ctx);
+    resumeAfterSecret(() => startPlay(current.ctx));
     return;
   }
   showSecret(current.tier, true);
+}
+
+function offerSecretOrTease(
+  unlocked: ReturnType<typeof applyResult>["unlocked"],
+  ctx: PlayContext,
+  next: () => void,
+): void {
+  const tier = unlocked[0];
+  if (tier && !testMode) {
+    phase = { type: "secret", tier, ctx };
+    if (teaseDue) teaseAfterSecret = true;
+    showSecret(tier, false);
+    playUnlockChime();
+    return;
+  }
+  if (teaseDue) {
+    beginTease(next);
+    return;
+  }
+  next();
+}
+
+function resumeAfterSecret(next: () => void): void {
+  if (teaseAfterSecret) {
+    beginTease(next);
+    return;
+  }
+  next();
+}
+
+const PINCH_NS = "http://www.w3.org/2000/svg";
+let pinchMap: SVGFEDisplacementMapElement | null = null;
+let suckFrameId = 0;
+let pinchReady = false;
+let pinpoint: HTMLDivElement | null = null;
+
+function prefersStillMotion(): boolean {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function suckTargets(): HTMLElement[] {
+  const nodes: HTMLElement[] = [];
+  const app = document.getElementById("app");
+  if (app) nodes.push(app);
+  const canvas = document.querySelector("canvas.ambient");
+  if (canvas instanceof HTMLElement) nodes.push(canvas);
+  const tag = document.getElementById("test-tag");
+  if (tag) nodes.push(tag);
+  return nodes;
+}
+
+function clearSuckStyles(): void {
+  for (const el of suckTargets()) {
+    el.style.transform = "";
+    el.style.transformOrigin = "";
+    el.style.opacity = "";
+    el.style.filter = "";
+    el.style.willChange = "";
+  }
+  pinpoint?.remove();
+  pinpoint = null;
+}
+
+/** Scale every layer toward the screen center, including a tag that does not fill the viewport. */
+function armSuckOrigins(): void {
+  const cx = window.innerWidth / 2;
+  const cy = window.innerHeight / 2;
+  for (const el of suckTargets()) {
+    const rect = el.getBoundingClientRect();
+    el.style.transformOrigin = `${cx - rect.left}px ${cy - rect.top}px`;
+  }
+}
+
+function ensurePinpoint(): HTMLDivElement {
+  if (pinpoint) return pinpoint;
+  const dot = document.createElement("div");
+  dot.className = "singularity-point";
+  dot.setAttribute("aria-hidden", "true");
+  document.body.append(dot);
+  pinpoint = dot;
+  return dot;
+}
+
+function pinchSupported(): boolean {
+  if (prefersStillMotion() || typeof SVGFEDisplacementMapElement === "undefined") return false;
+  const agent = navigator.userAgent;
+  return !(/Safari/i.test(agent) && !/Chrome|Chromium|Edg/i.test(agent));
+}
+
+function ensurePinch(): boolean {
+  if (pinchReady) return pinchMap !== null;
+  pinchReady = true;
+  if (!pinchSupported()) return false;
+  const size = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return false;
+  const image = ctx.createImageData(size, size);
+  // A large tangential share twists the page like a drain. This bend only curves the fall inward.
+  const swirl = 0.18;
+  const unit = Math.hypot(1, swirl);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const nx = ((x + 0.5) / size) * 2 - 1;
+      const ny = ((y + 0.5) / size) * 2 - 1;
+      const radius = Math.hypot(nx, ny);
+      let dx = 0;
+      let dy = 0;
+      if (radius > 0.0001 && radius < 1) {
+        const pull = (1 - radius) * (1 - radius);
+        const outward = pull / (radius * unit);
+        dx = (nx - ny * swirl) * outward;
+        dy = (ny + nx * swirl) * outward;
+      }
+      const index = (y * size + x) * 4;
+      image.data[index] = Math.round(127.5 + dx * 127.5);
+      image.data[index + 1] = Math.round(127.5 + dy * 127.5);
+      image.data[index + 2] = 128;
+      image.data[index + 3] = 255;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  const svg = document.createElementNS(PINCH_NS, "svg");
+  svg.setAttribute("aria-hidden", "true");
+  svg.style.position = "absolute";
+  svg.style.width = "0";
+  svg.style.height = "0";
+  const filter = document.createElementNS(PINCH_NS, "filter");
+  filter.id = "singularity-pinch";
+  filter.setAttribute("x", "-10%");
+  filter.setAttribute("y", "-10%");
+  filter.setAttribute("width", "120%");
+  filter.setAttribute("height", "120%");
+  filter.setAttribute("color-interpolation-filters", "sRGB");
+  const map = document.createElementNS(PINCH_NS, "feImage");
+  map.setAttribute("href", canvas.toDataURL());
+  map.setAttribute("x", "0");
+  map.setAttribute("y", "0");
+  map.setAttribute("width", "100%");
+  map.setAttribute("height", "100%");
+  map.setAttribute("result", "map");
+  map.setAttribute("preserveAspectRatio", "none");
+  const disp = document.createElementNS(PINCH_NS, "feDisplacementMap");
+  disp.setAttribute("in", "SourceGraphic");
+  disp.setAttribute("in2", "map");
+  disp.setAttribute("scale", "0");
+  disp.setAttribute("xChannelSelector", "R");
+  disp.setAttribute("yChannelSelector", "G");
+  filter.append(map, disp);
+  svg.append(filter);
+  document.body.append(svg);
+  pinchMap = disp;
+  return true;
+}
+
+function applySuck(amount: number, reduced: boolean): void {
+  const frame = suckFrame(amount);
+  const targets = suckTargets();
+  const app = document.getElementById("app");
+  if (reduced) {
+    const opacity = String(1 - amount);
+    for (const el of targets) {
+      el.style.willChange = "opacity";
+      el.style.transform = "";
+      el.style.filter = "";
+      el.style.opacity = opacity;
+    }
+    if (pinpoint) pinpoint.style.opacity = "0";
+    return;
+  }
+  const transform = `scale(${frame.scale}) rotate(${frame.rotateDeg}deg)`;
+  let pinchFilter = "";
+  if (pinchMap && frame.pinch > 0) {
+    const reach = Math.min(280, Math.min(window.innerWidth || 0, window.innerHeight || 0) * 0.42);
+    pinchMap.setAttribute("scale", String(Math.round(frame.pinch * reach)));
+    pinchFilter = "url(#singularity-pinch)";
+  }
+  const blur = frame.blurPx > 0.15 ? `blur(${frame.blurPx.toFixed(2)}px)` : "";
+  for (const el of targets) {
+    el.style.willChange = "transform";
+    el.style.transform = transform;
+    el.style.opacity = String(frame.opacity);
+    el.style.filter = el === app ? [pinchFilter, blur].filter(Boolean).join(" ") : blur;
+  }
+  const dot = ensurePinpoint();
+  const hot = amount <= 0.875 ? 0 : (amount - 0.875) / 0.125;
+  dot.style.opacity = String(hot);
+}
+
+function stopSuck(): void {
+  window.cancelAnimationFrame(suckFrameId);
+  suckFrameId = 0;
+  clearSuckStyles();
+}
+
+function playSuck(inbound: boolean, done: () => void): void {
+  window.cancelAnimationFrame(suckFrameId);
+  const reduced = prefersStillMotion();
+  const ms = inbound ? SINGULARITY_SUCK_MS : SINGULARITY_SPIT_MS;
+  if (!reduced) ensurePinch();
+  const started = performance.now();
+  const step = (now: number) => {
+    if (!singularityLock) return;
+    const t = ms <= 0 ? 1 : Math.min(1, (now - started) / ms);
+    applySuck(inbound ? t : 1 - t, reduced);
+    if (t < 1) {
+      suckFrameId = window.requestAnimationFrame(step);
+      return;
+    }
+    suckFrameId = 0;
+    for (const el of suckTargets()) el.style.willChange = "";
+    done();
+  };
+  applySuck(inbound ? 0 : 1, reduced);
+  suckFrameId = window.requestAnimationFrame(step);
+}
+
+function dismissSingularity(): void {
+  window.clearTimeout(teaseTimer);
+  teaseTimer = 0;
+  singularityLock = false;
+  stopSuck();
+  resumeAmbient();
+  thawPace(performance.now());
+  teaseChosen = false;
+  teaseResume = null;
+  teaseCard?.remove();
+  teaseCard = null;
+  document.body.classList.remove("is-singularity", "is-sucked", "is-returning", "pinch-ok");
+  setBedSuspended(false);
+}
+
+function beginTease(next: () => void): void {
+  if (singularityLock) return;
+  teaseDue = false;
+  teaseAfterSecret = false;
+  singularityLock = true;
+  teaseChosen = false;
+  teaseResume = next;
+  input.value = "";
+  syncAnswerCaret();
+  freezePace(performance.now());
+  setBedSuspended(true);
+  pauseAmbient();
+  document.body.classList.add("is-singularity");
+  armSuckOrigins();
+  window.clearTimeout(teaseTimer);
+  teaseTimer = 0;
+  playSuck(true, () => {
+    if (!singularityLock || teaseChosen) return;
+    if (pinpoint) pinpoint.style.opacity = "0";
+    showTeaseCard();
+  });
+}
+
+function showTeaseCard(): void {
+  if (!singularityLock || teaseChosen) return;
+  const card = document.createElement("div");
+  card.className = "singularity-card";
+  card.setAttribute("role", "dialog");
+  card.setAttribute("aria-modal", "true");
+  const copy = document.createElement("p");
+  copy.id = "singularity-copy";
+  copy.textContent = "Congrats, you did 35 problems.";
+  card.setAttribute("aria-labelledby", "singularity-copy");
+  const done = document.createElement("button");
+  done.type = "button";
+  done.dataset.choice = "done";
+  done.textContent = "I'm done";
+  done.addEventListener("click", () => chooseTease("done"));
+  const stay = document.createElement("button");
+  stay.type = "button";
+  stay.dataset.choice = "stay";
+  stay.textContent = "What are you doing? Don't take it away";
+  stay.addEventListener("click", () => chooseTease("stay"));
+  card.append(copy, done, stay);
+  document.body.append(card);
+  teaseCard = card;
+  done.focus();
+}
+
+function chooseTease(choice: TeaseChoice): void {
+  if (!singularityLock || teaseChosen) return;
+  teaseChosen = true;
+  teaseCard?.remove();
+  teaseCard = null;
+  window.clearTimeout(teaseTimer);
+  if (!teaseKeepsPlaying(choice)) {
+    teaseResume = null;
+    showMenu();
+    input.focus();
+    return;
+  }
+  const next = teaseResume;
+  teaseResume = null;
+  playSuck(false, () => {
+    stopSuck();
+    resumeAmbient();
+    thawPace(performance.now());
+    document.body.classList.remove("is-singularity", "is-sucked", "is-returning", "pinch-ok");
+    singularityLock = false;
+    teaseChosen = false;
+    next?.();
+    input.focus();
+  });
+  setBedSuspended(false);
+}
+
+function onSingularityKey(event: KeyboardEvent): void {
+  if (!teaseCard) return;
+  const buttons = [...teaseCard.querySelectorAll("button")];
+  const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+    const next = buttons[Math.min(buttons.length - 1, (index < 0 ? -1 : index) + 1)];
+    next?.focus();
+    return;
+  }
+  if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+    const next = buttons[Math.max(0, (index < 0 ? 1 : index) - 1)];
+    next?.focus();
+    return;
+  }
+  if (event.key === "1") {
+    chooseTease("done");
+    return;
+  }
+  if (event.key === "2") {
+    chooseTease("stay");
+    return;
+  }
+  if (event.key === "Enter") {
+    const choice = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.choice : undefined;
+    if (choice === "done" || choice === "stay") chooseTease(choice);
+    else chooseTease("done");
+  }
 }
 
 function handleFeedback(raw: string, current: Extract<Phase, { type: "feedback" }>): void {
@@ -1154,7 +1514,7 @@ function syncAnswerCaret(): void {
 form.addEventListener("submit", (event) => {
   event.preventDefault();
   resumeSound();
-  if (glowLock) {
+  if (singularityLock || glowLock) {
     input.value = "";
     syncAnswerCaret();
     return;
@@ -1194,6 +1554,13 @@ answerGrid.addEventListener("keydown", (event) => {
 input.addEventListener("input", syncAnswerCaret);
 
 function refocusCommand(event: Event): void {
+  if (singularityLock) {
+    const cardTarget = event.target;
+    if (cardTarget instanceof Element && cardTarget.closest(".singularity-card")) return;
+    if (event.cancelable) event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
   const target = event.target;
   if (target instanceof Element && target.closest("#cmd, .answer-grid")) return;
   const touch = event instanceof PointerEvent && event.pointerType === "touch";
@@ -1212,6 +1579,14 @@ document.addEventListener("click", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+  if (singularityLock) {
+    event.preventDefault();
+    event.stopPropagation();
+    input.value = "";
+    syncAnswerCaret();
+    onSingularityKey(event);
+    return;
+  }
   if (glowLock) {
     event.preventDefault();
     input.value = "";
@@ -1242,7 +1617,12 @@ document.addEventListener("keydown", (event) => {
   syncMuteButton();
 }, true);
 
-muteButton.addEventListener("click", () => {
+muteButton.addEventListener("click", (event) => {
+  if (singularityLock) {
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
   resumeSound();
   toggleMute();
   setSoundMuted();
