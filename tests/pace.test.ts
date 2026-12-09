@@ -58,6 +58,20 @@ describe("pace", () => {
     expect(noteAnswer(true, 1, 1600).awake).toBe(false);
   });
 
+  it("counts seven steady answers after the rings appear, and a miss or a stall clears them", () => {
+    noteAnswer(true, 1, 0);
+    const opened = noteAnswer(true, 1, 1000);
+    expect(opened.bloom).toBe(true);
+    expect(opened.steady).toBe(0);
+    let run = opened;
+    for (let step = 1; step <= 7; step += 1) run = noteAnswer(true, 1, 1000 + step * 1000);
+    expect(run.steady).toBe(7);
+    expect(noteAnswer(false, 1, 9000).steady).toBe(0);
+    noteAnswer(true, 1, 10000);
+    noteAnswer(true, 1, 11000);
+    expect(noteAnswer(true, 1, 26000).steady).toBe(0);
+  });
+
   it("eases energy down during a pause and stays awake", () => {
     noteAnswer(true, 1, 0);
     noteAnswer(true, 1, 1000);

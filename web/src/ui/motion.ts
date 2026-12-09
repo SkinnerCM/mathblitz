@@ -67,8 +67,10 @@ let ambientStopped = true;
 let motes: Mote[] = [];
 let sparks: Spark[] = [];
 let sparkBudget = 0;
-let sparkHeat = 0;
-let sustain = 0;
+/** Smoothed count of steady right answers. The ring stages follow this, not the clock. */
+let shown = 0;
+/** Steady count at the moment the rings were first faint on screen. Earlier answers do not count. */
+let stageAnchor = -1;
 /** Uncapped charge. It climbs only while the rings are already spinning hard. */
 let surge = 0;
 let thirdIn = 0;
@@ -78,7 +80,7 @@ let ringSpin = 0;
 let solidBudget = 0;
 let solids: Solid[] = [];
 let embers: Ember[] = [];
-let ambientTempo = 0;
+let ambientSteady = 0;
 let ambientSince = 0;
 let ambientStamp = 0;
 
@@ -125,6 +127,72 @@ export interface ThirdStep {
  * The outer wheel stays out until the first two have already been visible,
  * spinning fast, and glowing. It then eases in. A drop lets it ease back out.
  */
+export interface RingStage {
+  /** 0 is the faint blue ring. 1 is white, with no halo yet. */
+  white: number;
+  /** Little triangular edge artifacts. */
+  teeth: number;
+  /** Soft halo. Stays at 0 until well after the teeth are in. */
+  glow: number;
+  /** How freely the wireframe shapes may appear. */
+  shapes: number;
+  /** The uncapped climb may run. */
+  surge: boolean;
+  /** The third ring may start its slow entrance. */
+  third: boolean;
+}
+
+function ramp(value: number, start: number, end: number): number {
+  if (value <= start) return 0;
+  if (value >= end) return 1;
+  return (value - start) / (end - start);
+}
+
+/**
+ * Medium counts. Easy and hard scale every gate by the same amount,
+ * so the gaps between evolutions stay in the same proportion.
+ */
+const MEDIUM_GATES = {
+  white: 7,
+  teeth: 9,
+  glowStart: 16,
+  glow: 26,
+  shapes: 34,
+  surge: 34,
+  third: 42,
+} as const;
+
+/** Easy is 20% sooner than medium. Hard is 10% later. Medium is unchanged. */
+export const MOMENTUM_SCALE = { easy: 0.8, medium: 1, hard: 1.1 } as const;
+export type MomentumLevel = keyof typeof MOMENTUM_SCALE;
+
+let momentumScale: number = MOMENTUM_SCALE.medium;
+
+export function setMomentumLevel(level: MomentumLevel): void {
+  momentumScale = MOMENTUM_SCALE[level];
+}
+
+/**
+ * Ring stages are counted in steady right answers, after the rings have appeared.
+ * On medium, seven answers bring them to white. Teeth come in next. Glow waits
+ * another stretch, then builds, and each later stage keeps that kind of gap.
+ */
+export function ringStage(steady: number, scale = momentumScale): RingStage {
+  const whiteEnd = MEDIUM_GATES.white * scale;
+  const teethEnd = MEDIUM_GATES.teeth * scale;
+  const glowStart = MEDIUM_GATES.glowStart * scale;
+  const glowEnd = MEDIUM_GATES.glow * scale;
+  const shapesEnd = MEDIUM_GATES.shapes * scale;
+  return {
+    white: ramp(steady, 0, whiteEnd),
+    teeth: ramp(steady, whiteEnd, teethEnd),
+    glow: ramp(steady, glowStart, glowEnd),
+    shapes: ramp(steady, glowEnd, shapesEnd),
+    surge: steady >= MEDIUM_GATES.surge * scale,
+    third: steady >= MEDIUM_GATES.third * scale,
+  };
+}
+
 export function stepThird(third: number, hold: number, ready: boolean, dt: number): ThirdStep {
   if (dt <= 0) return { third, hold };
   const nextHold = ready ? hold + dt : hold * Math.exp(-dt / 5);
@@ -2490,19 +2558,21 @@ function drawMomentumRings(
   cy: number,
   radius: number,
   presence: number,
-  heat: number,
-  held: number,
+  white: number,
+  teeth: number,
   spin: number,
   still: boolean,
+  glow: number,
   overdrive: number,
   third: number,
 ): void {
-  const bright = Math.min(1, Math.max(0, heat));
-  const flare = Math.max(0, overdrive);
+  const bright = Math.min(1, Math.max(0, white));
+  const edge = Math.min(1, Math.max(0, teeth));
+  const halo = Math.min(1, Math.max(0, glow));
+  const flare = halo > 0 ? Math.max(0, overdrive) : 0;
   const red = Math.round(186 + (255 - 186) * bright);
   const green = Math.round(214 + (255 - 214) * bright);
-  const alpha = Math.min(1, 0.12 + bright * 0.66 + flare * 0.18);
-  const glow = Math.max(0, (bright - 0.4) / 0.6);
+  const alpha = Math.min(1, 0.18 + bright * 0.72);
   /**
    * One radial wash. Alpha is highest on the ring and the slope is zero
    * at both edges, so the halo dissolves instead of ending in a hard rim.
@@ -2536,28 +2606,28 @@ function drawMomentumRings(
     ctx.save();
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
-    if (glow > 0.02 || flare > 0.02) {
-      const reach = Math.min(130, 20 + glow * 22 + flare * 36);
-      const peak = Math.min(0.7, (0.08 + glow * 0.34 + Math.min(0.28, flare * 0.12)) * Math.min(1, 0.35 + local));
+    if (halo > 0.02) {
+      const reach = Math.min(130, 20 + halo * 22 + flare * 36);
+      const peak = Math.min(0.7, (0.08 + halo * 0.34 + Math.min(0.28, flare * 0.12)) * Math.min(1, 0.35 + local));
       bloom(rad, reach, peak);
     }
     ctx.strokeStyle = `rgb(${red}, ${green}, 255)`;
     ctx.shadowBlur = 0;
-    ctx.lineWidth = 1.15 + glow * 0.35 + Math.min(1.2, flare * 0.35);
+    ctx.lineWidth = 1.15 + halo * 0.35 + Math.min(1.2, flare * 0.35);
     ctx.globalAlpha = presence * local;
     ctx.beginPath();
     ctx.arc(cx, cy, rad, 0, Math.PI * 2);
     ctx.stroke();
-    if (held >= 0.05 && !still) {
+    if (edge > 0.04 && !still) {
       const teeth = 14;
-      const trails = 1 + Math.round(held * 4);
-      const bite = 0.07 + held * 0.09;
-      const jut = rad * (0.045 + held * 0.11);
+      const trails = 1 + Math.round(edge * 4);
+      const bite = 0.07 + edge * 0.09;
+      const jut = rad * (0.045 + edge * 0.11);
       for (let trail = trails; trail >= 0; trail -= 1) {
         const lead = trail === 0;
         const fade = lead ? 1 : (1 - trail / (trails + 1)) ** 1.15 * 0.7;
-        const lag = trail * (0.045 + held * 0.09);
-        ctx.globalAlpha = presence * local * Math.min(1, held * 1.15) * fade;
+        const lag = trail * (0.045 + edge * 0.09);
+        ctx.globalAlpha = presence * local * Math.min(1, edge * 1.15) * fade;
         ctx.shadowBlur = 0;
         ctx.lineWidth = lead ? 1.2 : 1.45;
         ctx.beginPath();
@@ -2721,19 +2791,20 @@ function paintAmbient(now: number): void {
   const elapsed = ambientSince === 0 ? 0 : (now - ambientSince) / 1000;
   const presence = appearAmount(elapsed);
   if (!still) {
-    const heatRising = ambientTempo > sparkHeat;
-    sparkHeat += (ambientTempo - sparkHeat) * (1 - Math.exp(-dt / (heatRising ? 7.92 : 2.6)));
-    const hot = Math.max(0, (sparkHeat - 0.5) / 0.5);
-    const sustainRising = hot > sustain;
-    sustain += (hot - sustain) * (1 - Math.exp(-dt / (sustainRising ? 15 : 4.5)));
-    const blazing = sustain > 0.46 && sparkHeat > 0.69;
-    surge = stepSurge(surge, blazing, dt);
-    const ringsGlowing = presence > 0.65 && sparkHeat > 0.78 && sustain > 0.55 && surge > 0.2;
+    const seen = presence >= 0.08;
+    if (ambientSteady <= 0) stageAnchor = seen ? 0 : -1;
+    else if (seen && stageAnchor < 0) stageAnchor = ambientSteady;
+    const earned = stageAnchor < 0 ? 0 : Math.max(0, ambientSteady - stageAnchor);
+    const rising = earned > shown;
+    shown += (earned - shown) * (1 - Math.exp(-dt / (rising ? 0.85 : 3.2)));
+    const stage = ringStage(shown);
+    surge = stepSurge(surge, stage.surge, dt);
+    const ringsGlowing = stage.third && presence > 0.65 && surge > 0.2;
     const stepped = stepThird(thirdIn, glowHold, ringsGlowing, dt);
     thirdIn = stepped.third;
     glowHold = stepped.hold;
-    ringSpin += dt * (0.1 + sustain * 1.25 + surge * 2.4);
-    solidBudget += (sustain * 0.32 + surge * 0.7) * dt;
+    ringSpin += dt * (0.06 + stage.white * 0.12 + stage.teeth * 0.4 + stage.glow * 0.9 + Math.min(surge, 3) * 0.8);
+    solidBudget += (stage.shapes * 0.28 + Math.min(surge, 2) * 0.35) * dt;
     const room = Math.min(18, 6 + Math.floor(surge * 3));
     while (solidBudget >= 1 && solids.length < room) {
       spawnSolid(width, height, surge, thirdIn > 0.22);
@@ -2764,10 +2835,11 @@ function paintAmbient(now: number): void {
       ctx.fill();
     }
   } else if (!still) {
-    const rate = presence * (0.12 + sparkHeat * 1.05);
+    const sparkStage = ringStage(shown);
+    const rate = presence * (0.08 + sparkStage.glow * 1.05);
     sparkBudget += rate * dt;
     while (sparkBudget >= 1 && sparks.length < 180) {
-      burstSpark(width, height, sparkHeat);
+      burstSpark(width, height, sparkStage.glow);
       sparkBudget -= 1;
     }
     const keep: Spark[] = [];
@@ -2792,28 +2864,30 @@ function paintAmbient(now: number): void {
   }
   ctx.restore();
   const breathe = still ? 0.5 : 0.5 + 0.5 * Math.sin(now / 1400);
-  const radius = Math.min(width, height) * (0.16 + breathe * 0.035 + sparkHeat * 0.03);
+  const stageNow = ringStage(shown);
+  const radius = Math.min(width, height) * (0.16 + breathe * 0.035 + stageNow.white * 0.02 + stageNow.glow * 0.015);
   drawMomentumRings(
     ctx,
     width * 0.5,
     height * 0.42,
     radius,
     presence,
-    sparkHeat,
-    sustain,
+    stageNow.white,
+    stageNow.teeth,
     ringSpin,
     still,
+    stageNow.glow,
     surge,
     thirdIn,
   );
-  drawSolids(ctx, presence, sustain, still ? 0 : dt, still);
+  drawSolids(ctx, presence, Math.max(stageNow.shapes, stageNow.glow * 0.35), still ? 0 : dt, still);
   drawEmbers(ctx, still ? 0 : dt, still);
 }
 
-export function syncAmbient(level: number, driveEnergy = 0, awake = false, driveTempo = 0): void {
+export function syncAmbient(level: number, driveEnergy = 0, awake = false, driveSteady = 0): void {
   ambientLevel = level;
   ambientEnergy = Math.min(1, Math.max(0, driveEnergy));
-  ambientTempo = Math.min(1, Math.max(0, driveTempo));
+  ambientSteady = Math.max(0, driveSteady);
   ambientAwake = awake;
   if (!ambientAwake) {
     ambientStopped = true;
@@ -2823,8 +2897,9 @@ export function syncAmbient(level: number, driveEnergy = 0, awake = false, drive
     motes = [];
     sparks = [];
     sparkBudget = 0;
-    sparkHeat = 0;
-    sustain = 0;
+    shown = 0;
+    stageAnchor = -1;
+    ambientSteady = 0;
     surge = 0;
     thirdIn = 0;
     glowHold = 0;
@@ -2832,7 +2907,6 @@ export function syncAmbient(level: number, driveEnergy = 0, awake = false, drive
     solidBudget = 0;
     solids = [];
     embers = [];
-    ambientTempo = 0;
     ambientSince = 0;
     ambientStamp = 0;
     return;
