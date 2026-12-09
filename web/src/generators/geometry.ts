@@ -1,6 +1,6 @@
 import type { Rng } from "../rng";
 import type { Problem } from "../types";
-import { HINT_DEC2, HINT_INT, buildProblem } from "./format";
+import { HINT_INT, HINT_PI, buildProblem } from "./format";
 
 const TRIPLES: readonly (readonly [number, number, number])[] = [
   [3, 4, 5],
@@ -118,17 +118,41 @@ function thirdAngle(rng: Rng): Problem {
   });
 }
 
+/** Most circles keep an integer radius so the answer is typed as `n pi`. Sometimes π cancels and the answer is an integer. */
 function circle(rng: Rng): Problem {
-  const radius = rng.int(1, 20);
   const area = rng.int(0, 1) === 0;
+  const cancel = rng.int(0, 2) === 0;
+  if (cancel) {
+    const k = rng.int(2, 12);
+    const radius = area ? `${k}/√π` : `${k}/π`;
+    return buildProblem({
+      tierId: "geometry",
+      prompt: area
+        ? `A circle has radius ${radius}. What is its area?`
+        : `A circle has radius ${radius}. What is its circumference?`,
+      answer: area ? k * k : 2 * k,
+      tolerance: 0,
+      formatHint: HINT_INT,
+      given: [k],
+      tex: area ? "A = ?" : "C = ?",
+      visual: {
+        kind: "shape",
+        shape: "circle",
+        labels: { radius },
+        caption: area ? "area" : "circumference",
+      },
+    });
+  }
+  const radius = rng.int(1, 20);
+  const coefficient = area ? radius * radius : 2 * radius;
   return buildProblem({
     tierId: "geometry",
     prompt: area
       ? `A circle has radius ${radius}. What is its area?`
       : `A circle has radius ${radius}. What is its circumference?`,
-    answer: area ? Math.PI * radius * radius : 2 * Math.PI * radius,
-    tolerance: 0.005,
-    formatHint: HINT_DEC2,
+    answer: coefficient * Math.PI,
+    tolerance: 0,
+    formatHint: HINT_PI,
     given: [radius],
     tex: area ? "A = ?" : "C = ?",
     visual: {

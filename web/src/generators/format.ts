@@ -4,8 +4,8 @@ import type { ChoiceSpec, Problem, Pt, TierId, VisualSpec } from "../types";
 export const HINT_INT = "Enter an integer.";
 export const HINT_FRAC = "Enter an integer or a fraction such as 3/4.";
 export const HINT_INTS = "Enter integers separated by a comma, in the order asked.";
-export const HINT_DEC2 =
-  "Round to 2 decimal places (within 0.005 is accepted). Fractions such as 1/2 and forms such as sqrt(2)/2 are accepted.";
+export const HINT_PI = "Type pi for π.";
+export const HINT_ROOT = "Type root 3 or root 2.";
 
 export function nonzero(rng: Rng, lo: number, hi: number): number {
   for (let attempt = 0; attempt < 40; attempt += 1) {
