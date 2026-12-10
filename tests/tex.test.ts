@@ -22,6 +22,16 @@ const TIERS: readonly TierId[] = [
   "probability",
 ];
 
+const APPENDED_TIERS: readonly TierId[] = [
+  "intermediate-linear-algebra",
+  "convex-optimization",
+  "statistics",
+  "tensors",
+  "matrix-calculus",
+  "point-set-topology",
+  "abstract-algebra-groups",
+];
+
 describe("upper-tier tex", () => {
   it("renders every generated formula with KaTeX", () => {
     for (const tier of TIERS) {
@@ -32,6 +42,37 @@ describe("upper-tier tex", () => {
           expect(line.trim().length, `${tier} seed ${seed}`).toBeGreaterThan(0);
           expect(() => katex.renderToString(line, { throwOnError: true, displayMode: true })).not.toThrow();
         }
+      }
+    }
+  });
+
+  it("keeps complete questions and TeX data for the appended curriculum", () => {
+    for (const tier of APPENDED_TIERS) {
+      for (const solved of [0, 8, 20]) {
+        for (let seed = 1; seed <= 40; seed += 1) {
+          const problem = makeProblem(tier, mulberry32(seed + solved * 1000), { solved });
+          expect(problem.tex, `${tier} solved ${solved} seed ${seed}`).toBeTruthy();
+          expect(problem.prompt.trim().length, `${tier} solved ${solved} seed ${seed}`).toBeGreaterThan(0);
+          expect("proseFirst" in problem, `${tier} solved ${solved} seed ${seed}`).toBe(false);
+          expect(problem.visual?.kind, `${tier} solved ${solved} seed ${seed}`).not.toBe("card");
+          const lines = (problem.tex ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
+          expect(lines.some((line) => line.includes("?")), `${tier} solved ${solved} seed ${seed}`).toBe(true);
+          for (const line of lines) {
+            expect(() => katex.renderToString(line, { throwOnError: true, displayMode: true })).not.toThrow();
+          }
+        }
+      }
+    }
+  });
+
+  it("keeps the level-10 linear algebra expansion in complete TeX", () => {
+    for (let seed = 1; seed <= 120; seed += 1) {
+      const problem = makeProblem("linear-algebra", mulberry32(seed + 2000), { solved: 20 });
+      expect(problem.tex, `linear-algebra seed ${seed}`).toBeTruthy();
+      expect((problem.tex ?? "").split("\n").some((line) => line.includes("?")), `linear-algebra seed ${seed}`).toBe(true);
+      for (const line of (problem.tex ?? "").split("\n")) {
+        if (!line.trim()) continue;
+        expect(() => katex.renderToString(line, { throwOnError: true, displayMode: true })).not.toThrow();
       }
     }
   });
