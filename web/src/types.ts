@@ -12,7 +12,14 @@ export type TierId =
   | "multivariable"
   | "vector-calculus"
   | "differential-equations"
-  | "probability";
+  | "probability"
+  | "intermediate-linear-algebra"
+  | "convex-optimization"
+  | "statistics"
+  | "tensors"
+  | "matrix-calculus"
+  | "point-set-topology"
+  | "abstract-algebra-groups";
 
 export interface Pt {
   x: number;
@@ -101,4 +108,12 @@ export interface Problem {
   matrix?: number[][];
   /** When set, the answer is one of these listed options instead of a number. */
   choice?: ChoiceSpec;
+  /**
+   * Opt-in equivalence. Unset answers stay exact.
+   * `nonzero-scale` accepts any nonzero multiple of one vector.
+   * `same-span` accepts any basis of the same span, in any order.
+   */
+  upTo?: "nonzero-scale" | "same-span";
+  /** Length of each vector when `upTo` is `same-span` and the answer is a flat list. */
+  spanOf?: number;
 }

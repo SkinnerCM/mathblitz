@@ -147,6 +147,13 @@ export function fastGapMs(next: PaceLoad): number {
     "vector-calculus": 10200,
     "differential-equations": 10200,
     probability: 11400,
+    "intermediate-linear-algebra": 12600,
+    "convex-optimization": 13800,
+    statistics: 15000,
+    tensors: 16200,
+    "matrix-calculus": 17400,
+    "point-set-topology": 18600,
+    "abstract-algebra-groups": 19800,
   };
   return byTier[next.tierId];
 }
