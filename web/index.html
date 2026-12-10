@@ -17,6 +17,7 @@
       <div id="scroll" class="scroll" aria-live="polite"></div>
       <div id="stage" class="stage" hidden aria-hidden="true"></div>
       <form id="composer" class="composer" autocomplete="off">
+        <div id="radical-preview" class="radical-preview" aria-hidden="true"></div>
         <div id="shape-ask" class="shape-ask" hidden></div>
         <div id="answer-grid" class="answer-grid" hidden></div>
         <label class="prompt" for="cmd">&gt;</label>
@@ -34,6 +35,7 @@
         <button type="submit">enter</button>
       </form>
       <div id="choices" class="choices"></div>
+      <div id="keypad" class="keypad" hidden></div>
       <button id="mute" type="button" aria-pressed="false" title="Mute the sound. The M key does this too.">sound</button>
     </div>
     <script type="module" src="/src/main.ts"></script>

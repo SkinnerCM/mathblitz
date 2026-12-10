@@ -18,7 +18,7 @@ import { clearProgress, keepSavedProgress, loadProgress, loadSingularitySeen, ma
 import type { Problem, TierId } from "./types";
 import { isMuted, playUnlockChime, toggleMute } from "./ui/chime";
 import { pauseAmbient, resumeAmbient, setMomentumLevel, syncAmbient, type MomentumLevel } from "./ui/motion";
-import { freezePace, noteAnswer, paceNow, setPaceLoad, thawPace, tickPace } from "./ui/pace";
+import { freezePace, noteAnswer, paceNow, setPaceLoad, setPaceTouch, thawPace, tickPace } from "./ui/pace";
 import {
   createTease,
   noteCorrect,
@@ -32,11 +32,14 @@ import {
 } from "./ui/singularity";
 import { resumeSound, setBedSuspended, setSound, setSoundMuted } from "./ui/soundscape";
 import { loadKatex, mountMath } from "./ui/tex";
-import { renderVisual } from "./ui/visuals";
+import { isTouchInput, mountKeypad, type KeysetInput } from "./ui/keypad";
+import { phoneBalanceLines, renderVisual, showsBalance } from "./ui/visuals";
 
 const rng: Rng = createRng();
 let progress: Progress = loadProgress();
 let testMode = false;
+/** ?new=1 is an unsaved run. It may show the suck again, and it must not write the saved latch. */
+let freshRun = false;
 
 const scroll = must<HTMLElement>("#scroll");
 const stage = must<HTMLElement>("#stage");
@@ -95,6 +98,7 @@ let arithmeticShown = 0;
 let shownPrompt = "";
 type MatrixStep = { kind: "shape" } | { kind: "grid"; rows: number; cols: number };
 let matrixStep: MatrixStep | null = null;
+let refreshKeypad = (): void => {};
 
 function clearGlow(): void {
   glowLock = false;
@@ -145,7 +149,7 @@ function appendMathLine(parent: HTMLElement, line: string): void {
   });
 }
 
-function showFrame(text: string, mode: "welcome" | "prompt" = "prompt"): void {
+function showFrame(text: string, mode: "welcome" | "prompt" | "menu" = "prompt"): void {
   form.classList.remove("is-under-stack");
   scroll.dataset.mode = mode;
   scroll.replaceChildren();
@@ -167,6 +171,8 @@ function showFrame(text: string, mode: "welcome" | "prompt" = "prompt"): void {
     appendMathLine(pre, line);
   });
   scroll.append(pre);
+  if (mode === "menu") scroll.scrollTop = 0;
+  refreshKeypad();
 }
 
 function setPresentation(mode: TierId | "breakout" | null): void {
@@ -288,16 +294,27 @@ function shownQuestion(problem: Problem): string | null {
   return null;
 }
 
+function playVisual(problem: Problem): Problem["visual"] {
+  const spec = problem.visual;
+  if (spec && !showsBalance(isTouchInput(), spec.kind)) return undefined;
+  return spec;
+}
+
 function showTexQuestion(problem: Problem): boolean {
-  if (!problem.tex || !document.body.classList.contains("is-centered")) return false;
-  if (shownQuestion(problem) === "") return false;
+  const phone = phoneBalanceLines(isTouchInput(), problem.visual);
+  const tex = problem.tex ?? "";
+  if (!phone) {
+    if (!tex || !document.body.classList.contains("is-centered")) return false;
+    if (shownQuestion(problem) === "") return false;
+  }
+  const lines = phone ?? tex.split("\n");
   scroll.dataset.mode = "prompt";
   scroll.replaceChildren();
   const block = document.createElement("div");
   block.className = "log";
   block.setAttribute("role", "group");
   block.setAttribute("aria-label", barePrompt(problem));
-  for (const line of problem.tex.split("\n")) {
+  for (const line of lines) {
     if (!line.trim()) continue;
     const row = document.createElement("div");
     row.className = "math";
@@ -415,6 +432,7 @@ function renderChrome(): void {
   if (document.body.classList.contains("is-returning")) classes.push("is-returning");
   if (document.body.classList.contains("pinch-ok")) classes.push("pinch-ok");
   if (paceNow().awake) classes.push("is-awake");
+  if (isTouchInput()) classes.push("touch-input");
   document.body.className = classes.join(" ");
   followPace();
 }
@@ -443,6 +461,7 @@ function syncPaceLoad(): void {
 
 function followPace(): void {
   syncPaceLoad();
+  setPaceTouch(isTouchInput());
   const state = tickPace(performance.now());
   document.body.classList.toggle("is-awake", state.awake);
   const level = playingLevel();
@@ -460,6 +479,8 @@ function syncMuteButton(): void {
 function openAsNewPlayer(): void {
   keepSavedProgress();
   progress = freshProgress();
+  tease = createTease(false);
+  freshRun = true;
   renderChrome();
 }
 
@@ -487,6 +508,8 @@ function setTestTag(on: boolean): void {
 /** Every topic, in memory only. The saved score is left alone, and unlock reveals stay off. */
 function enterTestMode(): void {
   testMode = true;
+  // A normal visit stores the suck forever. The test link has to be able to show it again.
+  tease = createTease(false);
   keepSavedProgress();
   progress = withFullUnlock(progress);
   renderChrome();
@@ -561,6 +584,7 @@ function showWelcome(): void {
   credit.textContent = "© 2026 Colin Skinner";
   scroll.append(banner, title, credit);
   setChoices([]);
+  refreshKeypad();
 }
 
 function menuChoices(): { label: string; submit: string }[] {
@@ -600,7 +624,7 @@ function showMenu(note = ""): void {
   phase = { type: "menu" };
   setPresentation(null);
   renderVisual(stage, undefined);
-  showFrame(note ? `${menuText()}\n\n${note}` : menuText());
+  showFrame(note ? `${menuText()}\n\n${note}` : menuText(), "menu");
   setChoices([]);
 }
 
@@ -712,6 +736,7 @@ function showShapeStep(): void {
   input.value = "";
   syncAnswerCaret();
   input.focus();
+  refreshKeypad();
 }
 
 function gridInputs(): HTMLInputElement[] {
@@ -738,7 +763,7 @@ function showGrid(rows: number, cols: number): void {
   for (let index = 0; index < count; index += 1) {
     const cell = document.createElement("input");
     cell.type = "text";
-    cell.inputMode = "text";
+    cell.inputMode = isTouchInput() ? "none" : "text";
     cell.enterKeyHint = index === count - 1 ? "done" : "next";
     cell.autocomplete = "off";
     cell.spellcheck = false;
@@ -760,6 +785,7 @@ function showGrid(rows: number, cols: number): void {
   const firstCell = gridInputs()[0];
   firstCell?.classList.add("is-on");
   firstCell?.focus();
+  refreshKeypad();
 }
 
 function submitGrid(): void {
@@ -800,12 +826,13 @@ function startPlay(ctx: PlayContext, problem?: Problem): void {
   setPresentation(ctx.tierId);
   showProblem(next);
   stage.dataset.tier = ctx.tierId;
-  renderVisual(stage, next.visual);
+  renderVisual(stage, playVisual(next));
   parkReadout();
   exposeQuestion(next);
   setChoices([]);
   if (next.matrix) showShapeStep();
   else input.focus({ preventScroll: true });
+  refreshKeypad();
 }
 
 function award(correct: boolean): ReturnType<typeof applyResult>["unlocked"] {
@@ -816,7 +843,7 @@ function award(correct: boolean): ReturnType<typeof applyResult>["unlocked"] {
     tease = counted.state;
     if (counted.fire) {
       teaseDue = true;
-      if (!testMode) markSingularitySeen();
+      if (!testMode && !freshRun) markSingularitySeen();
     }
   }
   const result = applyResult(progress, correct, playingTierId());
@@ -1044,6 +1071,7 @@ function finishAnswer(correct: boolean, current: Extract<Phase, { type: "answer"
   }
   if (correct && arithmeticCoached < 2) {
     arithmeticCoached += 1;
+    freezePace(performance.now());
     phase = { type: "feedback", problem: current.problem, ctx: current.ctx, correct: true };
     showFrame(`You answered ${raw.trim()} — Correct.\n\nEnter for another problem. B for the menu.`);
     setChoices([]);
@@ -1291,7 +1319,8 @@ function applySuck(amount: number, reduced: boolean): void {
     pinchMap.setAttribute("scale", String(Math.round(frame.pinch * reach)));
     pinchFilter = "url(#singularity-pinch)";
   }
-  const blur = frame.blurPx > 0.15 ? `blur(${frame.blurPx.toFixed(2)}px)` : "";
+  // A full-screen blur stalls Safari and the card never seems to arrive. The shrink is the suck.
+  const blur = !isTouchInput() && frame.blurPx > 0.15 ? `blur(${frame.blurPx.toFixed(2)}px)` : "";
   for (const el of targets) {
     el.style.willChange = "transform";
     el.style.transform = transform;
@@ -1452,6 +1481,7 @@ function onSingularityKey(event: KeyboardEvent): void {
 }
 
 function handleFeedback(raw: string, current: Extract<Phase, { type: "feedback" }>): void {
+  thawPace(performance.now());
   if (raw.trim().toLowerCase() === "b") return showMenu();
   if (current.correct) {
     startPlay(current.ctx);
@@ -1583,7 +1613,7 @@ function refocusCommand(event: Event): void {
     return;
   }
   const target = event.target;
-  if (target instanceof Element && target.closest("#cmd, .answer-grid")) return;
+  if (target instanceof Element && target.closest("#cmd, .answer-grid, .keypad, #mute")) return;
   const touch = event instanceof PointerEvent && event.pointerType === "touch";
   if (!touch && event.type !== "click" && event.cancelable) event.preventDefault();
   input.focus({ preventScroll: true });
@@ -1596,13 +1626,13 @@ document.addEventListener("focusin", (event) => {
   if (phase.type !== "answer" || singularityLock) return;
   const target = event.target;
   if (target === input) return;
-  if (target instanceof Element && target.closest("#cmd, .answer-grid, .singularity-card")) return;
+  if (target instanceof Element && target.closest("#cmd, .answer-grid, .keypad, #mute, .singularity-card")) return;
   input.focus({ preventScroll: true });
 });
 document.addEventListener("click", (event) => {
   if (phase.type !== "welcome") return;
   // Enter already clicks the submit button. Ignore that click so it does not submit twice.
-  if (event.target instanceof Element && event.target.closest("#composer")) return;
+  if (event.target instanceof Element && event.target.closest("#composer, .keypad")) return;
   form.requestSubmit();
 });
 
@@ -1658,6 +1688,66 @@ muteButton.addEventListener("click", (event) => {
 });
 
 window.setInterval(followPace, 250);
+
+function keypadQuery(): KeysetInput {
+  if (phase.type !== "answer") return { phase: phase.type };
+  const problem = phase.problem;
+  return {
+    phase: "answer",
+    tierId: problem.tierId,
+    formatHint: problem.formatHint,
+    accept: problem.accept,
+    choice: problem.choice
+      ? {
+          options: problem.choice.options.map((option) => ({
+            token: option.token,
+            label: option.label,
+            letter: option.letter,
+          })),
+        }
+      : undefined,
+    matrix: matrixStep?.kind,
+    arithmeticOp: problem.tierId === "arithmetic" ? phase.ctx.arithmetic?.op : undefined,
+    visualKind: problem.visual?.kind,
+  };
+}
+
+function syncInputMode(): void {
+  const mode = isTouchInput() ? "none" : "text";
+  input.inputMode = mode;
+  for (const cell of gridInputs()) cell.inputMode = mode;
+}
+
+function activeField(): HTMLInputElement {
+  const active = document.activeElement;
+  if (active instanceof HTMLInputElement && answerGrid.contains(active)) return active;
+  return input;
+}
+
+refreshKeypad = mountKeypad({
+  root: must<HTMLElement>("#keypad"),
+  preview: must<HTMLElement>("#radical-preview"),
+  input,
+  getQuery: keypadQuery,
+  getTarget: activeField,
+  onEnter: () => form.requestSubmit(),
+  onGesture: () => resumeSound(),
+  onMenu: () => {
+    input.value = "";
+    syncAnswerCaret();
+    showMenu();
+  },
+  isLocked: () => singularityLock || glowLock,
+  onMode: () => {
+    syncInputMode();
+    renderChrome();
+    if (phase.type === "answer") {
+      showProblem(phase.problem);
+      renderVisual(stage, playVisual(phase.problem));
+      refreshKeypad();
+    }
+  },
+}).refresh;
 
 consumeSessionQuery();
 renderChrome();

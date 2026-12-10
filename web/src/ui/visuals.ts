@@ -5,6 +5,21 @@ import { mountMath } from "./tex";
 
 const NS = "http://www.w3.org/2000/svg";
 
+/** Desktop draws the yellow balance. Touch pre-algebra shows the equation as text instead. */
+export function showsBalance(touch: boolean, kind: string | undefined): boolean {
+  if (kind !== "balance") return true;
+  return !touch;
+}
+
+/** Lines to typeset when the balance is hidden. Null means keep the normal question. */
+export function phoneBalanceLines(touch: boolean, visual: VisualSpec | undefined): string[] | null {
+  if (!visual || visual.kind !== "balance" || showsBalance(touch, visual.kind)) return null;
+  if (visual.caption === "evaluate") return [exprTex(visual.left), `${exprTex(visual.right)} = ?`];
+  if (visual.caption === "order of operations") return [`${exprTex(visual.left)} = ?`];
+  if (visual.caption === "one-step equation") return [exprTex(`${visual.left} = ${visual.right}`), "x = ?"];
+  return [exprTex(`${visual.left} = ${visual.right}`)];
+}
+
 function svgEl<K extends keyof SVGElementTagNameMap>(
   name: K,
   attrs: Record<string, string>,

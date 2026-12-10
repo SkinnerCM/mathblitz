@@ -1,5 +1,5 @@
 import { appearAmount } from "./appear";
-import { isMuted, sharedContext } from "./chime";
+import { isMuted, primeAudio, sharedContext } from "./chime";
 import {
   EVOLUTIONS,
   bridgeFile,
@@ -54,11 +54,15 @@ interface Armed {
   upcoming: Voice;
 }
 
+const heldTargets = new WeakMap<AudioParam, number>();
+
 function ramp(param: AudioParam, value: number, now: number, seconds = 0.45): void {
-  const from = Number.isFinite(param.value) ? Math.max(0.00001, param.value) : 0.00001;
-  param.cancelScheduledValues(now);
-  param.setValueAtTime(from, now);
-  param.setTargetAtTime(Math.max(0.00001, value), now, seconds);
+  const target = Math.max(0.00001, value);
+  const prev = heldTargets.get(param);
+  // followFade runs every 120 ms. Safari clicks if cancelScheduledValues cuts a live gain.
+  if (prev !== undefined && Math.abs(prev - target) < 0.008) return;
+  heldTargets.set(param, target);
+  param.setTargetAtTime(target, now, Math.max(0.05, seconds));
 }
 
 function rampGain(param: AudioParam, from: number, to: number, when: number, seconds: number): void {
@@ -113,7 +117,8 @@ function requestBuffer(file: string): void {
   const ctx = sharedContext();
   if (!ctx) return;
   inflight.add(file);
-  const url = evolutionAssetUrl(file);
+  // v=3 drops the cached hot-bass renders. iOS will keep playing a same-URL wav after a normal reload.
+  const url = `${evolutionAssetUrl(file)}?v=3`;
   void fetch(url)
     .then((res) => {
       if (!res.ok) throw new Error(`audio ${res.status}`);
@@ -286,14 +291,49 @@ function serviceBed(): void {
 
 /** Build the bed on the first gesture. Later calls only resume a suspended context. */
 export function resumeSound(): void {
-  const ctx = sharedContext();
+  const session = (navigator as { audioSession?: { type: string } }).audioSession;
+  if (session) session.type = "playback";
+  const ctx = primeAudio();
   if (!ctx) return;
-  if (ctx.state === "suspended") void ctx.resume();
+  if (started) return;
+  const build = (): void => {
+    if (started || ctx.state === "suspended") return;
+    buildBed(ctx);
+  };
+  if (ctx.state === "running") build();
+  else void ctx.resume().then(build);
+}
+
+/** A phone speaker folds a low drone into a rattle. Desktop keeps the full mix. */
+function phoneSpeaker(): boolean {
+  return window.matchMedia("(pointer: coarse)").matches && !window.matchMedia("(any-pointer: fine)").matches;
+}
+
+function connectSpeaker(ctx: AudioContext, from: AudioNode): void {
+  if (!phoneSpeaker()) {
+    from.connect(ctx.destination);
+    return;
+  }
+  const low = ctx.createBiquadFilter();
+  low.type = "highpass";
+  low.frequency.value = 180;
+  low.Q.value = 0.7;
+  const low2 = ctx.createBiquadFilter();
+  low2.type = "highpass";
+  low2.frequency.value = 180;
+  low2.Q.value = 0.7;
+  from.connect(low);
+  low.connect(low2);
+  low2.connect(ctx.destination);
+}
+
+/** Oscillators started while the context is still suspended stay silent on iOS. */
+function buildBed(ctx: AudioContext): void {
   if (started) return;
   try {
     master = ctx.createGain();
     master.gain.value = 0.00001;
-    master.connect(ctx.destination);
+    connectSpeaker(ctx, master);
 
     melodyBus = ctx.createGain();
     melodyBus.gain.value = 1;
@@ -373,11 +413,11 @@ function followFade(): void {
   }
   if (heardAt === null) heardAt = now;
   const amount = appearAmount(now - heardAt);
-  ramp(master.gain, 0.72 * amount, now, 0.4);
-  const padLevel = hot ? 0.00001 : 0.016 * amount;
+  const phone = phoneSpeaker();
+  ramp(master.gain, (phone ? 0.46 : 0.72) * amount, now, 0.4);
+  const padLevel = hot ? 0.00001 : (phone ? 0.01 : 0.016) * amount;
   for (const gain of padGains) ramp(gain.gain, padLevel, now, 0.4);
-  if (bedGain) ramp(bedGain.gain, hot ? 0.86 : 0.00001, now, 0.45);
-  if (bedFilter) bedFilter.frequency.setTargetAtTime(16000, now, 0.35);
+  if (bedGain) ramp(bedGain.gain, hot ? (phone ? 0.48 : 0.86) : 0.00001, now, 0.45);
 }
 
 function pump(): void {
