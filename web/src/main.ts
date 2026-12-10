@@ -959,6 +959,11 @@ function showMenu(note = ""): void {
   setChoices([]);
 }
 
+/** A phone already has a menu button. A computer still leaves with B. */
+function orBForMenu(lead: string): string {
+  return isTouchInput() ? `${lead}.` : `${lead}, or B for the menu.`;
+}
+
 function askLevel(title: string, next: LevelNext, note = ""): void {
   phase = { type: "ask-level", title, next };
   setPresentation(null);
@@ -971,7 +976,7 @@ function askLevel(title: string, next: LevelNext, note = ""): void {
     "2) Medium",
     "3) Hard",
     "",
-    "Enter 1, 2, or 3, or B for the menu.",
+    orBForMenu("Enter 1, 2, or 3"),
   ].join("\n");
   showFrame(note ? `${note}\n\n${body}` : body);
   setChoices([]);
@@ -984,7 +989,7 @@ function askDigits(op: Exclude<Op, "div">): void {
   const title = op === "add" ? "Addition" : op === "sub" ? "Subtraction" : "Multiplication";
   const max = op === "mul" ? MUL_DIGIT_MAX : ADD_DIGIT_MAX;
   showFrame(
-    `${title}\n\nHow many digits? Enter 1 to ${max}, or B for the menu.`,
+    `${title}\n\nHow many digits? ${orBForMenu(`Enter 1 to ${max}`)}`,
   );
   setChoices([]);
 }
@@ -994,14 +999,14 @@ function askDividend(): void {
   setPresentation(null);
   renderVisual(stage, undefined);
   showFrame(
-    `Division\n\nDigits in the dividend: 2 to ${DIVIDEND_MAX}, or B for the menu.`,
+    `Division\n\n${orBForMenu(`Digits in the dividend: 2 to ${DIVIDEND_MAX}`)}`,
   );
   setChoices([]);
 }
 
 function askDivisor(dividendDigits: number): void {
   phase = { type: "ask-divisor", dividendDigits };
-  showFrame(`Digits in the divisor: 1 to ${dividendDigits}, or B for the menu.`);
+  showFrame(orBForMenu(`Digits in the divisor: 1 to ${dividendDigits}`));
   setChoices([]);
 }
 
@@ -1281,7 +1286,7 @@ function handleLevel(raw: string, current: Extract<Phase, { type: "ask-level" }>
   if (raw.trim().toLowerCase() === "b") return showMenu();
   const level = momentumChoice(raw);
   if (!level) {
-    askLevel(current.title, current.next, "Enter 1, 2, or 3, or B for the menu.");
+    askLevel(current.title, current.next, orBForMenu("Enter 1, 2, or 3"));
     return;
   }
   setMomentumLevel(level);
@@ -1301,7 +1306,7 @@ function handleDigits(raw: string, op: Exclude<Op, "div">): void {
   const digits = readWholeNumber(raw);
   if (digits === null) {
     askDigits(op);
-    showFrame("Enter a whole number of digits, or B for the menu.");
+    showFrame(orBForMenu("Enter a whole number of digits"));
     return;
   }
   const options: ArithmeticOptions = { op, digits };
@@ -1330,7 +1335,7 @@ function handleDivisor(raw: string, dividendDigits: number): void {
   const digits = readWholeNumber(raw);
   if (digits === null) {
     askDivisor(dividendDigits);
-    showFrame("Enter a whole number of digits, or B for the menu.");
+    showFrame(orBForMenu("Enter a whole number of digits"));
     return;
   }
   const options: ArithmeticOptions = { op: "div", dividendDigits, divisorDigits: digits };
@@ -1405,10 +1410,10 @@ function handleAnswer(raw: string, current: Extract<Phase, { type: "answer" }>):
     return;
   }
   const unlocked = award(grade === "correct");
-  offerSecretOrTease(unlocked, current.ctx, () => finishAnswer(grade === "correct", current, raw));
+  offerSecretOrTease(unlocked, current.ctx, () => finishAnswer(grade === "correct", current));
 }
 
-function finishAnswer(correct: boolean, current: Extract<Phase, { type: "answer" }>, raw: string): void {
+function finishAnswer(correct: boolean, current: Extract<Phase, { type: "answer" }>): void {
   if (upperTier(current.problem.tierId)) {
     cueAnswer(correct, current);
     return;
@@ -1417,7 +1422,10 @@ function finishAnswer(correct: boolean, current: Extract<Phase, { type: "answer"
     arithmeticCoached += 1;
     freezePace(performance.now());
     phase = { type: "feedback", problem: current.problem, ctx: current.ctx, correct: true };
-    showFrame(`You answered ${raw.trim()} — Correct.\n\nEnter for another problem. B for the menu.`);
+    const again = isTouchInput()
+      ? "Hit enter for another problem."
+      : "Hit enter for another problem or B for the main menu.";
+    showFrame(`Correct!\n\n${again}`);
     setChoices([]);
     renderVisual(stage, undefined);
     return;

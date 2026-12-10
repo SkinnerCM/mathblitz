@@ -74,9 +74,9 @@ function keyboardKey(): PadKey {
   return { id: "keyboard", label: "keyboard", action: "keyboard", ariaLabel: "Keyboard" };
 }
 
-/** Free text (a name, NAME, BOARD) is only available from the menu and the name prompt. */
+/** Free text is the menu, the name prompt, and the typed RESET confirmation. */
 export function allowsSystemKeyboard(phase: string): boolean {
-  return phase === "menu" || phase === "ask-name";
+  return phase === "menu" || phase === "ask-name" || phase === "confirm-reset";
 }
 
 function wantsRoot(input: KeysetInput): boolean {
@@ -130,7 +130,6 @@ export function keyset(input: KeysetInput): PadKey[] {
       backspace(),
       enter(),
       key("q", "Q", "Q", "Quit"),
-      key("reset", "RESET", "RESET", "Reset score"),
       keyboardKey(),
     ];
   }
@@ -140,7 +139,7 @@ export function keyset(input: KeysetInput): PadKey[] {
   }
   if (phase === "feedback") return [enter(), menuKey()];
   if (phase === "secret") return [key("y", "Y", "Y"), key("n", "N", "N"), backspace(), enter(), key("b", "B", "B", "Back to menu")];
-  if (phase === "confirm-reset") return [backspace(), enter(), key("reset", "RESET", "RESET", "Confirm reset")];
+  if (phase === "confirm-reset") return [keyboardKey(), backspace(), enter()];
   if (phase !== "answer") return [enter()];
 
   if (input.choice && input.choice.options.length > 0) {
