@@ -378,6 +378,7 @@ function invertibleChoice(rng: Rng): Problem {
     choice: yesNo(correct),
     given: flat(rows),
     tex: `A = ${bmatrix(rows)}\n\\text{Is } A \\text{ invertible? yes (y) or no (n)}`,
+    visual: { kind: "matrix", matrix: rows, caption: "2×2 matrix" },
   });
 }
 
