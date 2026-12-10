@@ -34,7 +34,8 @@ import { resumeSound, setBedSuspended, setSound, setSoundMuted } from "./ui/soun
 import { loadKatex, mountMath } from "./ui/tex";
 import { dismissSystemKeyboard, isSystemKeyboardOpen, isTouchInput, mountKeypad, type KeysetInput } from "./ui/keypad";
 import { phoneBalanceLines, renderVisual, showsBalance } from "./ui/visuals";
-import { fetchTop, loadPlayerName, normalizeName, rankScores, savePlayerName, shouldPostScore, submitHighScore } from "./scoreboard/client";
+import { fetchTop, formatLeaderboard, loadPlayerName, normalizeName, rankScores, savePlayerName, shouldPostScore, submitHighScore } from "./scoreboard/client";
+import { bestStreak, noteBestStreak } from "./scoreboard/username";
 import { COSMOS_PATTERNS, COSMOS_STRUCTURES, cosmosAt, cosmosUnit } from "./ui/streak-cosmos";
 import {
   currentStreak,
@@ -43,6 +44,7 @@ import {
   STREAK_SHOW_AT,
   STREAK_WORD_FADE_MS,
   STREAK_WORD_HOLD_MS,
+  resetStreak,
   streakHeat,
 } from "./ui/streak";
 
@@ -678,12 +680,14 @@ function handleName(raw: string, editing: boolean): void {
   showMenu(`Name set to ${name}.`);
 }
 
-/** Post the saved best once. A failed try can run again; test runs and fresh runs never do. */
+/** Post a new best score or a new best streak. Test runs and fresh runs never do. */
 function maybePostHigh(): void {
   const name = loadPlayerName();
   if (!name || !progressIsPersisted() || testMode || progress.highWater <= 0) return;
-  if (!shouldPostScore(name, progress.highWater)) return;
-  void submitHighScore(name, progress.highWater);
+  const streak = bestStreak(name);
+  const scoreIsNew = shouldPostScore(name, progress.highWater);
+  if (!scoreIsNew && streak <= 0) return;
+  void submitHighScore(name, progress.highWater, streak);
 }
 
 function enterMenu(note = ""): void {
@@ -700,13 +704,7 @@ function openBoard(): void {
   void fetchTop(10).then((rows) => {
     if (phase.type !== "board") return;
     const ranked = rankScores(rows).slice(0, 10);
-    const lines = ["Leaderboard", "-----------", ""];
-    if (ranked.length === 0) lines.push("Scoreboard is quiet right now.");
-    else {
-      for (const row of ranked) lines.push(`${row.rank}) ${row.username}    ${row.score}`);
-    }
-    lines.push("", "Enter to return.");
-    showPlain(lines.join("\n"));
+    showPlain(`${formatLeaderboard(ranked)}\n\nEnter to return.`);
   });
 }
 
@@ -1188,8 +1186,10 @@ function award(correct: boolean): ReturnType<typeof applyResult>["unlocked"] {
   const result = applyResult(progress, correct, playingTierId());
   progress = result.progress;
   saveProgress(progress);
-  paintStreak(noteStreak(correct), !correct);
-  if (progress.highWater > previousHigh) maybePostHigh();
+  const streakNow = noteStreak(correct);
+  paintStreak(streakNow, !correct);
+  const streakRecord = progressIsPersisted() && !testMode && noteBestStreak(loadPlayerName(), streakNow);
+  if (progress.highWater > previousHigh || streakRecord) maybePostHigh();
   renderChrome();
   if (result.unlocked.length > 0) {
     document.body.classList.remove("is-revealing");
@@ -1899,6 +1899,8 @@ function handle(raw: string): void {
           showMenu("Test mode leaves your saved score alone.");
         } else {
           progress = clearProgress();
+          resetStreak();
+          paintStreak(0, false);
           renderChrome();
           showMenu("Score cleared.");
         }

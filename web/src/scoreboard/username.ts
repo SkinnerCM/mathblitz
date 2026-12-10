@@ -1,6 +1,10 @@
 const PLAYER_KEY = "mathblitz.player";
 const BEST_KEY = "mathblitz.best";
 const POSTED_KEY = "mathblitz.posted";
+const BEST_STREAK_KEY = "mathblitz.bestStreak";
+const POSTED_STREAK_KEY = "mathblitz.postedStreak";
+/** Streaks earned before a name is chosen. */
+const PENDING_STREAK = "";
 
 /** Same shape the SQL check allows: 1–24 characters, no leading symbol. */
 const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,23}$/;
@@ -91,4 +95,37 @@ export function rememberPosted(name: string, score: number): void {
   const scores = readMap(POSTED_KEY);
   scores[clean] = Math.trunc(score);
   writeMap(POSTED_KEY, scores);
+}
+
+export function bestStreak(name: string): number {
+  const map = readMap(BEST_STREAK_KEY);
+  const clean = normalizeName(name);
+  const named = clean ? map[clean] ?? 0 : 0;
+  return Math.max(named, map[PENDING_STREAK] ?? 0);
+}
+
+/** Remember a higher run. Returns true when this browser's record moved. */
+export function noteBestStreak(name: string, value: number): boolean {
+  if (!Number.isFinite(value)) return false;
+  const next = Math.trunc(value);
+  const clean = normalizeName(name) ?? PENDING_STREAK;
+  const map = readMap(BEST_STREAK_KEY);
+  if (next <= (map[clean] ?? 0)) return false;
+  map[clean] = next;
+  writeMap(BEST_STREAK_KEY, map);
+  return true;
+}
+
+export function postedStreak(name: string): number {
+  const clean = normalizeName(name);
+  if (!clean) return 0;
+  return readMap(POSTED_STREAK_KEY)[clean] ?? 0;
+}
+
+export function rememberPostedStreak(name: string, streak: number): void {
+  const clean = normalizeName(name);
+  if (!clean || !Number.isFinite(streak)) return;
+  const streaks = readMap(POSTED_STREAK_KEY);
+  streaks[clean] = Math.trunc(streak);
+  writeMap(POSTED_STREAK_KEY, streaks);
 }

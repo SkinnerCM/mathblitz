@@ -75,12 +75,12 @@ Score, best score, and correct answers per topic are stored in `localStorage` un
 
 The game stays a static GitHub Pages site. Scores go to Supabase only when `web/src/config/supabase.ts` has a project URL and anon key. Leave either one empty and play continues with no board. A hung or failed request gives up after four seconds and the board says "Scoreboard is quiet right now."
 
-The name is kept in this browser under `mathblitz.player` (RESET does not clear it). The first visit asks once; Enter skips. `NAME` on the menu changes it. `BOARD` prints the top 10 as rank, name, and best score. A correct answer that raises your best, and only that, is inserted. Test mode and a fresh unsaved run (`?new=1`) do not post.
+The name is kept in this browser under `mathblitz.player` (RESET does not clear it). The first visit asks once; Enter skips. `NAME` on the menu changes it. `BOARD` prints the top 10 as rank, name, score, and streak. A correct answer that raises your best score, or a run that raises your highest streak, is inserted. Test mode and a fresh unsaved run (`?new=1`) do not post.
 
-Paste `web/supabase/schema.sql` into the Supabase SQL editor once. It creates `public.scores` (username, score, created_at) and a `leaderboard` view of each name's best score. Row level security:
+Paste `web/supabase/schema.sql` into the Supabase SQL editor once. Re-run it when the board gains a column. It creates `public.scores` (username, score, streak, created_at) and a `leaderboard` view of each name's best score and highest streak. Row level security:
 
 - `anon` and `authenticated` may `SELECT` every row.
-- They may `INSERT` a row whose name is 1–24 characters (letters, numbers, spaces, `.`, `_`, `-`) and whose score is between 0 and 1e12.
+- They may `INSERT` a row whose name is 1–24 characters (letters, numbers, spaces, `.`, `_`, `-`), whose score is between 0 and 1e12, and whose streak is between 0 and 1e6.
 - They cannot `UPDATE` or `DELETE`. There is no policy for those, and the grants do not include them.
 - `leaderboard` is `security_invoker`, so the select policy still applies.
 

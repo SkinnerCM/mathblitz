@@ -4,8 +4,10 @@ import {
   loadPlayerName,
   normalizeName,
   postedScore,
+  postedStreak,
   rememberBest,
   rememberPosted,
+  rememberPostedStreak,
   savePlayerName,
 } from "./username";
 
@@ -17,10 +19,12 @@ export {
 
 const REQUEST_MS = 4000;
 const SCORE_CAP = 1_000_000_000_000;
+const STREAK_CAP = 1_000_000;
 
 export interface ScoreRow {
   username: string;
   score: number;
+  streak: number;
 }
 
 export interface RankedScore extends ScoreRow {
@@ -50,8 +54,8 @@ export interface ScoreboardClient {
 
 let injected: ScoreboardClient | null | undefined;
 let liveClient: Promise<ScoreboardClient | null> | null = null;
-/** Highest score currently being inserted, so a second click cannot double-post it. */
-const inFlight = new Map<string, number>();
+/** Highest score and streak currently being inserted, so a second click cannot double-post them. */
+const inFlight = new Map<string, { score: number; streak: number }>();
 
 export function setScoreboardClient(client: ScoreboardClient | null): void {
   injected = client;
@@ -93,7 +97,7 @@ async function loadLiveClient(): Promise<ScoreboardClient | null> {
   return {
     from(table: string) {
       return {
-        select(columns = "username, score") {
+        select(columns = "username, score, streak") {
           return {
             order(column = "score", options: { ascending: boolean } = { ascending: false }) {
               return {
@@ -132,19 +136,53 @@ export function shouldPostScore(name: string, score: number): boolean {
   return true;
 }
 
+function readCount(value: unknown, cap: number): number {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.min(cap, Math.trunc(n));
+}
+
 export function rankScores(rows: ScoreRow[]): RankedScore[] {
-  const best = new Map<string, number>();
+  const best = new Map<string, { score: number; streak: number }>();
   for (const row of rows) {
     const name = normalizeName(String(row.username));
-    const score = Number(row.score);
-    if (!name || !Number.isFinite(score) || score < 0) continue;
-    const value = Math.trunc(score);
+    if (!name) continue;
+    const score = readCount(row.score, SCORE_CAP);
+    const streak = readCount(row.streak, STREAK_CAP);
     const prev = best.get(name);
-    if (prev === undefined || value > prev) best.set(name, value);
+    if (!prev) {
+      best.set(name, { score, streak });
+      continue;
+    }
+    prev.score = Math.max(prev.score, score);
+    prev.streak = Math.max(prev.streak, streak);
   }
   return [...best.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([username, score], index) => ({ rank: index + 1, username, score }));
+    .sort((a, b) => b[1].score - a[1].score || b[1].streak - a[1].streak || a[0].localeCompare(b[0]))
+    .map(([username, row], index) => ({ rank: index + 1, username, score: row.score, streak: row.streak }));
+}
+
+/** Plain columns: name, score, streak. Widths follow the rows so a phone line stays short. */
+export function formatLeaderboard(rows: RankedScore[]): string {
+  const lines = ["Leaderboard", "-----------", ""];
+  if (rows.length === 0) {
+    lines.push("Scoreboard is quiet right now.");
+    return lines.join("\n");
+  }
+  const nameWidth = Math.max("name".length, ...rows.map((row) => row.username.length));
+  const scoreWidth = Math.max("score".length, ...rows.map((row) => String(row.score).length));
+  const streakWidth = Math.max("streak".length, ...rows.map((row) => String(row.streak).length));
+  const gutter = " ".repeat(4);
+  lines.push(
+    `${gutter}${"name".padEnd(nameWidth)}  ${"score".padStart(scoreWidth)}  ${"streak".padStart(streakWidth)}`,
+  );
+  for (const row of rows) {
+    const rank = `${String(row.rank).padStart(2)})`;
+    lines.push(
+      `${rank} ${row.username.padEnd(nameWidth)}  ${String(row.score).padStart(scoreWidth)}  ${String(row.streak).padStart(streakWidth)}`,
+    );
+  }
+  return lines.join("\n");
 }
 
 export async function fetchTop(limit = 10): Promise<ScoreRow[]> {
@@ -155,36 +193,43 @@ export async function fetchTop(limit = 10): Promise<ScoreRow[]> {
     const { data, error } = await withTimeout(
       client
         .from("leaderboard")
-        .select("username, score")
+        .select("username, score, streak")
         .order("score", { ascending: false })
         .limit(width),
     );
     if (error || !Array.isArray(data)) return [];
-    return rankScores(data).slice(0, width).map(({ username, score }) => ({ username, score }));
+    return rankScores(data).slice(0, width).map(({ username, score, streak }) => ({ username, score, streak }));
   } catch {
     return [];
   }
 }
 
-export async function submitHighScore(name: string, score: number): Promise<boolean> {
+export async function submitHighScore(name: string, score: number, streak = 0): Promise<boolean> {
   const clean = normalizeName(name);
   if (!clean || !Number.isFinite(score)) return false;
-  const value = Math.trunc(score);
-  if (value < 0 || value > SCORE_CAP) return false;
-  if (value <= Math.max(postedScore(clean), inFlight.get(clean) ?? 0)) return false;
-  inFlight.set(clean, value);
+  const value = Math.min(SCORE_CAP, Math.trunc(score));
+  const run = readCount(streak, STREAK_CAP);
+  if (value < 0) return false;
+  const flying = inFlight.get(clean);
+  const scoreCeiling = Math.max(postedScore(clean), flying?.score ?? 0);
+  const streakCeiling = Math.max(postedStreak(clean), flying?.streak ?? 0);
+  if (value <= scoreCeiling && run <= streakCeiling) return false;
+  const mark = { score: Math.max(scoreCeiling, value), streak: Math.max(streakCeiling, run) };
+  inFlight.set(clean, mark);
   try {
     const client = await resolveClient();
     if (!client) return false;
     const { error } = await withTimeout(
-      client.from("scores").insert({ username: clean, score: value }),
+      client.from("scores").insert({ username: clean, score: value, streak: run }),
     );
     if (error) return false;
-    rememberPosted(clean, value);
+    if (value >= postedScore(clean)) rememberPosted(clean, value);
+    if (run >= postedStreak(clean)) rememberPostedStreak(clean, run);
     return true;
   } catch {
     return false;
   } finally {
-    if (inFlight.get(clean) === value) inFlight.delete(clean);
+    const current = inFlight.get(clean);
+    if (current && current.score === mark.score && current.streak === mark.streak) inFlight.delete(clean);
   }
 }

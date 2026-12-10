@@ -16,6 +16,14 @@ create table if not exists public.scores (
 create index if not exists scores_username_score_idx
   on public.scores (username, score desc);
 
+-- Highest streak ever for that posted run. Re-running this file adds the column.
+alter table public.scores
+  add column if not exists streak bigint not null default 0;
+
+alter table public.scores drop constraint if exists scores_streak_range;
+alter table public.scores
+  add constraint scores_streak_range check (streak >= 0 and streak <= 1000000);
+
 alter table public.scores enable row level security;
 
 drop policy if exists scores_select on public.scores;
@@ -40,13 +48,15 @@ create policy scores_insert
 revoke all on table public.scores from public, anon, authenticated;
 grant select, insert on table public.scores to anon, authenticated;
 
--- One row per name, best score only. security_invoker keeps the select policy in force.
+-- One row per name: best score and highest streak. security_invoker keeps the select policy in force.
 drop view if exists public.leaderboard;
 create view public.leaderboard
 with (security_invoker = true) as
-select username, max(score) as score
+select username, max(score) as score, max(streak) as streak
 from public.scores
 group by username;
+
+notify pgrst, 'reload schema';
 
 revoke all on table public.leaderboard from public, anon, authenticated;
 grant select on table public.leaderboard to anon, authenticated;
