@@ -193,6 +193,30 @@ export function paintGyro(ctx: CanvasRenderingContext2D, frame: GyroFrame): void
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
   ctx.shadowBlur = 0;
+  if (halo > 0.02) {
+    const rad = frame.reach * 0.62;
+    const outward = frame.reach * 0.7;
+    const inward = outward * 0.75;
+    const inner = Math.max(0, rad - inward);
+    const outer = rad + outward;
+    const span = outer - inner;
+    const wash = ctx.createRadialGradient(frame.cx, frame.cy, inner, frame.cx, frame.cy, outer);
+    const steps = 36;
+    const peak = Math.min(0.42, 0.08 + halo * 0.22 + Math.min(0.12, flare * 0.04));
+    for (let i = 0; i <= steps; i += 1) {
+      const t = i / steps;
+      const at = inner + span * t;
+      const dist = at >= rad ? (at - rad) / outward : inward <= 0 ? 1 : (rad - at) / inward;
+      const u = Math.min(1, Math.max(0, dist));
+      const s = u * u * u * (u * (u * 6 - 15) + 10);
+      const fade = (1 - s) * Math.exp(-2.6 * u * u);
+      wash.addColorStop(t, `rgba(255, 255, 255, ${(peak * fade).toFixed(5)})`);
+    }
+    ctx.globalAlpha = frame.presence;
+    ctx.fillStyle = wash;
+    // A rect, not an arc: the wash is already clear at its outer stop.
+    ctx.fillRect(frame.cx - outer, frame.cy - outer, outer * 2, outer * 2);
+  }
   RINGS.forEach((ring, index) => {
     const gate = gateAmount(frame, ring.gate);
     if (gate <= 0.02) return;
@@ -202,14 +226,7 @@ export function paintGyro(ctx: CanvasRenderingContext2D, frame: GyroFrame): void
     const points = ringPoints(axis, angle, ring.radius);
     const color = ring.gate === "base" ? `rgb(${red}, ${green}, 255)` : "rgb(255, 255, 255)";
     ctx.strokeStyle = color;
-    if (halo > 0.02) {
-      ctx.shadowColor = `rgba(255, 255, 255, ${Math.min(0.9, 0.35 + halo * 0.5).toFixed(3)})`;
-      ctx.shadowBlur = Math.min(16, 5 + halo * 8 + Math.min(4, flare * 2));
-      ctx.lineWidth = width + halo * 0.8;
-      ctx.globalAlpha = frame.presence * shown * Math.min(0.95, 0.28 + halo * 0.5) * ring.ink;
-      trace(ctx, points, frame.cx, frame.cy, frame.reach, 0, points.length);
-      ctx.shadowBlur = 0;
-    }
+    ctx.shadowBlur = 0;
     ctx.lineWidth = width;
     ctx.globalAlpha = frame.presence * shown * ink * ring.ink;
     trace(ctx, points, frame.cx, frame.cy, frame.reach, 0, points.length);

@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeEach } from "vitest";
 
-import { fastGapMs, noteAnswer, paceTempo, quickWindowMs, resetPace, setPaceLoad, setPaceMomentum, tickPace } from "../web/src/ui/pace";
+import { fastGapMs, noteAnswer, paceTempo, quickWindowMs, resetPace, setPaceLoad, setPaceMomentum, setPaceTesting, tickPace } from "../web/src/ui/pace";
 
 describe("pace", () => {
   beforeEach(() => {
@@ -58,7 +58,7 @@ describe("pace", () => {
     expect(noteAnswer(true, 1, 1600).awake).toBe(false);
   });
 
-  it("counts seven steady answers after the rings appear, and a miss or a stall clears them", () => {
+  it("counts seven steady answers after the rings appear, and a miss or a stall steps them back", () => {
     noteAnswer(true, 1, 0);
     const opened = noteAnswer(true, 1, 1000);
     expect(opened.bloom).toBe(true);
@@ -66,10 +66,43 @@ describe("pace", () => {
     let run = opened;
     for (let step = 1; step <= 7; step += 1) run = noteAnswer(true, 1, 1000 + step * 1000);
     expect(run.steady).toBe(7);
-    expect(noteAnswer(false, 1, 9000).steady).toBe(0);
+    const missed = noteAnswer(false, 1, 9000);
+    expect(missed.steady).toBeGreaterThan(0);
+    expect(missed.steady).toBeLessThan(run.steady);
     noteAnswer(true, 1, 10000);
     noteAnswer(true, 1, 11000);
-    expect(noteAnswer(true, 1, 26000).steady).toBe(0);
+    const stalled = noteAnswer(true, 1, 26000);
+    expect(stalled.steady).toBeGreaterThan(0);
+    expect(stalled.steady).toBeLessThan(9);
+  });
+
+  it("holds momentum through a brief pause, then gently decays it during a longer idle", () => {
+    noteAnswer(true, 1, 0);
+    noteAnswer(true, 1, 800);
+    let hot = noteAnswer(true, 1, 1600);
+    for (let step = 1; step <= 39; step += 1) hot = noteAnswer(true, 1, 1600 + step * 800);
+    const before = hot.steady;
+
+    expect(tickPace(1600 + 39 * 800 + 1000).steady).toBe(before);
+    let faded = before;
+    for (let now = 1600 + 39 * 800 + 2250; now <= 1600 + 39 * 800 + 9000; now += 250) {
+      faded = tickPace(now).steady;
+    }
+    expect(faded).toBeGreaterThan(0);
+    expect(faded).toBeLessThan(before);
+  });
+
+  it("makes test mode climb quickly and never retreat on a miss or an idle", () => {
+    setPaceTesting(true);
+    noteAnswer(true, 1, 0);
+    noteAnswer(true, 1, 800);
+    let hot = noteAnswer(true, 1, 1600);
+    for (let step = 2; step <= 8; step += 1) hot = noteAnswer(true, 1, 1600 + step * 800);
+    expect(hot.steady).toBeGreaterThanOrEqual(28);
+
+    const missed = noteAnswer(false, 1, 8000);
+    expect(missed.steady).toBe(hot.steady);
+    expect(tickPace(20000).steady).toBe(hot.steady);
   });
 
   it("builds a later-topic streak from slow answers", () => {
@@ -131,7 +164,7 @@ describe("pace", () => {
     expect(dropped.steady).toBeGreaterThanOrEqual(42);
   });
 
-  it("steps a later streak down when the gap runs long, and a miss still clears it", () => {
+  it("steps a later streak down when the gap runs long, and a miss steps back", () => {
     setPaceLoad({ tierId: "linear-algebra" });
     noteAnswer(true, 10, 0);
     noteAnswer(true, 10, 20000);
@@ -141,7 +174,9 @@ describe("pace", () => {
     expect(run.steady).toBe(3);
     const slower = noteAnswer(true, 10, 80000 + 90000);
     expect(slower.steady).toBe(2);
-    expect(noteAnswer(false, 10, 80000 + 90000 + 500).steady).toBe(0);
+    const missed = noteAnswer(false, 10, 80000 + 90000 + 500);
+    expect(missed.steady).toBeGreaterThan(0);
+    expect(missed.steady).toBeLessThan(slower.steady);
 
     noteAnswer(true, 10, 400000);
     noteAnswer(true, 10, 420000);

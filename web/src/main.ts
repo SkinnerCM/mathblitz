@@ -14,11 +14,11 @@ import {
 } from "./generators";
 import { mulberry32, type Rng } from "./rng";
 import { applyResult, freshProgress, highestUnlocked, tierById, tierIsOpen, TIERS, unlockedTiers, withFullUnlock, type Progress, type Tier } from "./state/progression";
-import { clearProgress, keepSavedProgress, loadProgress, loadSingularitySeen, markSingularitySeen, saveProgress } from "./state/storage";
+import { clearProgress, keepSavedProgress, loadProgress, loadSingularitySeen, markSingularitySeen, progressIsPersisted, saveProgress } from "./state/storage";
 import type { Problem, TierId } from "./types";
 import { isMuted, playUnlockChime, toggleMute } from "./ui/chime";
-import { pauseAmbient, resumeAmbient, setMomentumLevel, syncAmbient, type MomentumLevel } from "./ui/motion";
-import { freezePace, noteAnswer, paceNow, setPaceLoad, thawPace, tickPace } from "./ui/pace";
+import { pauseAmbient, pinSteadyPreview, resumeAmbient, setMomentumLevel, syncAmbient, type MomentumLevel } from "./ui/motion";
+import { freezePace, noteAnswer, paceNow, seekSteady, setPaceLoad, setPaceTesting, thawPace, tickPace } from "./ui/pace";
 import {
   createTease,
   noteCorrect,
@@ -33,6 +33,17 @@ import {
 import { resumeSound, setBedSuspended, setSound, setSoundMuted } from "./ui/soundscape";
 import { loadKatex, mountMath } from "./ui/tex";
 import { renderVisual } from "./ui/visuals";
+import { fetchTop, loadPlayerName, normalizeName, rankScores, savePlayerName, shouldPostScore, submitHighScore } from "./scoreboard/client";
+import { COSMOS_PATTERNS, COSMOS_STRUCTURES, cosmosAt, cosmosUnit } from "./ui/streak-cosmos";
+import {
+  currentStreak,
+  noteStreak,
+  seekStreak,
+  STREAK_SHOW_AT,
+  STREAK_WORD_FADE_MS,
+  STREAK_WORD_HOLD_MS,
+  streakHeat,
+} from "./ui/streak";
 
 const rng: Rng = createRng();
 let progress: Progress = loadProgress();
@@ -41,6 +52,14 @@ let testMode = false;
 const scroll = must<HTMLElement>("#scroll");
 const stage = must<HTMLElement>("#stage");
 const status = must<HTMLElement>("#status");
+const streakEl = must<HTMLElement>("#streak");
+const streakFx = must<HTMLElement>(".streak-fx");
+const streakCountEl = must<HTMLElement>("#streak-count");
+const streakWordEl = must<HTMLElement>("#streak-word");
+const streakLens = document.querySelector<SVGFEDisplacementMapElement>("#streak-lens feDisplacementMap");
+const streakStars = [...streakEl.querySelectorAll<HTMLElement>(".streak-sky i")];
+const streakPetals = [...streakEl.querySelectorAll<HTMLElement>(".streak-petals i")];
+const streakMotes = [...streakEl.querySelectorAll<HTMLElement>(".streak-plasma span")];
 const tierLabel = must<HTMLElement>("#tier-label");
 const form = must<HTMLFormElement>("#composer");
 const input = must<HTMLInputElement>("#cmd");
@@ -48,6 +67,12 @@ const shapeAsk = must<HTMLElement>("#shape-ask");
 const answerGrid = must<HTMLElement>("#answer-grid");
 const choicesHost = must<HTMLElement>("#choices");
 const muteButton = must<HTMLButtonElement>("#mute");
+
+/* Opacity is already 0. Arm the fade only after that first paint, so the
+   sound control does not spend three seconds fading out on the welcome screen. */
+requestAnimationFrame(() => {
+  document.documentElement.classList.add("hud-live");
+});
 
 interface PlayContext {
   tierId: TierId;
@@ -70,9 +95,18 @@ type Phase =
   | { type: "feedback"; problem: Problem; ctx: PlayContext; correct: boolean }
   | { type: "secret"; tier: Tier; ctx: PlayContext }
   | { type: "confirm-reset" }
+  | { type: "ask-name"; editing: boolean }
+  | { type: "board" }
   | { type: "bye" };
 
 let phase: Phase = { type: "welcome" };
+/** Enter on the first name prompt counts as an answer, so later menus do not ask again. */
+let nameDecided = loadPlayerName() !== "";
+let streakDimTimer = 0;
+let streakLeaveTimer = 0;
+let streakWordTimer = 0;
+let streakVisible = false;
+let streakGenPreview: number | undefined;
 let hudText = "";
 let glowLock = false;
 let glowTimer = 0;
@@ -390,6 +424,258 @@ function secretsRevealed(): boolean {
   return unlockedTiers(progress).length > 1;
 }
 
+function rgbChannels(color: string): string {
+  const value = Number.parseInt(color.slice(1), 16);
+  if (!Number.isFinite(value)) return "0 0 0";
+  return `${(value >> 16) & 255} ${(value >> 8) & 255} ${value & 255}`;
+}
+
+function clearStreakTimers(): void {
+  window.clearTimeout(streakDimTimer);
+  window.clearTimeout(streakLeaveTimer);
+  window.clearTimeout(streakWordTimer);
+}
+
+function settleStreakHidden(): void {
+  streakVisible = false;
+  clearStreakTimers();
+  streakEl.classList.remove(
+    "is-on",
+    "is-dim",
+    "is-leaving",
+    "is-word-gone",
+    "is-arc",
+    "is-star",
+    "is-hole",
+    "is-inflow",
+    "is-expand",
+    "is-rebirth",
+    "is-gen",
+    ...COSMOS_PATTERNS.map((pattern) => `is-pattern-${pattern}`),
+  );
+  streakEl.classList.add("is-quiet");
+  streakCountEl.textContent = "";
+  streakWordEl.textContent = "";
+  streakCountEl.style.removeProperty("font-size");
+  streakEl.style.removeProperty("font-size");
+  streakEl.style.removeProperty("filter");
+  streakEl.style.removeProperty("--streak-smoke");
+  streakEl.style.removeProperty("--streak-wind");
+  streakEl.setAttribute("aria-hidden", "true");
+  streakEl.removeAttribute("aria-label");
+}
+
+/** Dim, then fade. The run is back under 15. */
+function fadeStreakOut(): void {
+  window.clearTimeout(streakDimTimer);
+  window.clearTimeout(streakLeaveTimer);
+  streakEl.classList.remove("is-dim");
+  streakEl.classList.add("is-leaving");
+  streakLeaveTimer = window.setTimeout(settleStreakHidden, 720);
+}
+
+/** The count grows with the run. The first shown value is already large. It eases back a little as the core collapses. */
+function streakSize(n: number): string {
+  const shown = Math.max(STREAK_SHOW_AT, n);
+  const toWhite = Math.min(1, (Math.min(shown, 100) - STREAK_SHOW_AT) / (100 - STREAK_SHOW_AT));
+  const swell = shown <= 120 ? 0 : Math.min(1, (Math.min(shown, 170) - 120) / 50);
+  const tighten = shown <= 175 ? 0 : Math.min(0.4, (Math.min(shown, 240) - 175) / 160);
+  const rem = 5.2 + toWhite * 2.6 + swell * 0.85 - tighten * 0.7;
+  return `${rem.toFixed(2)}rem`;
+}
+
+function paintCosmos(n: number): void {
+  const cosmos = cosmosAt(n, streakGenPreview);
+  const set = (name: string, value: number) => streakEl.style.setProperty(name, value.toFixed(3));
+  set("--cosmos-plasma", cosmos.plasma);
+  set("--cosmos-corona", cosmos.corona);
+  set("--cosmos-expand", cosmos.expand);
+  set("--cosmos-collapse", cosmos.collapse);
+  set("--cosmos-hole", cosmos.hole);
+  set("--cosmos-disk", cosmos.disk);
+  set("--cosmos-jets", cosmos.jets);
+  set("--cosmos-warp", cosmos.warp);
+  set("--cosmos-rebirth", cosmos.rebirth);
+  set("--cosmos-lens", cosmos.lens);
+  set("--cosmos-spin", cosmos.spin);
+  set("--cosmos-hue", cosmos.hue);
+  set("--cosmos-symmetry", cosmos.symmetry);
+  set("--streak-smoke", cosmos.smoke);
+  set("--streak-wind", Math.max(0, cosmos.flow));
+  streakEl.classList.toggle("is-star", cosmos.expand > 0.2 || (n >= 150 && n < 200));
+  streakEl.classList.toggle("is-hole", cosmos.hole > 0.18);
+  streakEl.classList.toggle("is-inflow", cosmos.flow < -0.08);
+  streakEl.classList.toggle("is-expand", cosmos.expand > 0.22 || cosmos.rebirth > 0.2);
+  streakEl.classList.toggle("is-rebirth", cosmos.rebirth > 0.2);
+  streakEl.classList.toggle("is-gen", cosmos.generation > 0);
+  streakStars.forEach((star, index) => {
+    star.style.opacity = cosmos.generation > index ? "0.9" : "0";
+  });
+  for (const kind of COSMOS_STRUCTURES) {
+    streakEl.classList.toggle(`is-kind-${kind}`, cosmos.structures.includes(kind));
+  }
+  for (const pattern of COSMOS_PATTERNS) {
+    streakEl.classList.toggle(`is-pattern-${pattern}`, cosmos.generation > 0 && cosmos.particlePattern === pattern);
+  }
+  const fold = Math.max(1, cosmos.symmetry);
+  streakPetals.forEach((petal, index) => {
+    const on = cosmos.generation > 0 && index < fold;
+    petal.style.opacity = on ? "0.9" : "0";
+    const arm = 0.55 + (index % 3) * 0.18 * cosmos.spread;
+    petal.style.setProperty("--arm", arm.toFixed(3));
+    petal.style.transform = `rotate(${(360 / fold) * index}deg)`;
+  });
+  streakMotes.forEach((mote, index) => {
+    if (cosmos.generation === 0) {
+      mote.style.removeProperty("--a0");
+      mote.style.removeProperty("--turn");
+      return;
+    }
+    const step = 360 / fold;
+    const jitter = (cosmosUnit(cosmos.seed, 20 + index) - 0.5) * 18 * cosmos.spread;
+    mote.style.setProperty("--a0", `${cosmos.phase * 360 + step * (index % fold) + jitter}deg`);
+    mote.style.setProperty("--turn", String(cosmos.orbit));
+  });
+  if (cosmos.lens > 0.08 && streakLens) {
+    streakLens.setAttribute("scale", (cosmos.lens * 3.2).toFixed(2));
+    streakFx.style.filter = 'url("#streak-lens")';
+  } else {
+    streakFx.style.removeProperty("filter");
+  }
+  streakEl.style.removeProperty("filter");
+}
+
+/**
+ * Nothing is on screen before 15, not even the word.
+ * At 15 a large black number fades in under the score, seen by a low red glow.
+ * The word streak is ordinary text under the number, holds about 5s, then fades.
+ * The number stays and grows. A miss dims, then fades out.
+ */
+function paintStreak(n: number, broke: boolean): void {
+  const heat = streakHeat(n);
+  streakCountEl.style.setProperty("--streak-rgb", rgbChannels(heat.color));
+  streakCountEl.style.setProperty("--streak-glow", `${heat.glow}px`);
+  streakEl.style.setProperty("--streak-rgb", rgbChannels(heat.color));
+  streakEl.classList.toggle("is-arc", n >= 100 && heat.lightning);
+  paintCosmos(n);
+
+  if (n < STREAK_SHOW_AT) {
+    if (!streakVisible) {
+      settleStreakHidden();
+      return;
+    }
+    streakVisible = false;
+    window.clearTimeout(streakWordTimer);
+    if (broke) {
+      window.clearTimeout(streakDimTimer);
+      window.clearTimeout(streakLeaveTimer);
+      streakEl.classList.remove("is-quiet", "is-leaving");
+      void streakEl.offsetWidth;
+      streakEl.classList.add("is-dim");
+      streakDimTimer = window.setTimeout(fadeStreakOut, 380);
+      return;
+    }
+    fadeStreakOut();
+    return;
+  }
+
+  streakCountEl.textContent = String(n);
+  const size = streakSize(n);
+  streakCountEl.style.fontSize = size;
+  streakEl.style.fontSize = size;
+  streakEl.setAttribute("aria-hidden", "false");
+  streakEl.setAttribute("aria-label", `streak ${n}`);
+  if (!streakVisible) {
+    clearStreakTimers();
+    streakVisible = true;
+    streakWordEl.textContent = "streak";
+    streakEl.classList.remove("is-quiet", "is-dim", "is-leaving", "is-word-gone", "is-on");
+    void streakEl.offsetWidth;
+    streakEl.classList.add("is-on");
+    streakWordTimer = window.setTimeout(() => {
+      streakEl.classList.add("is-word-gone");
+      window.setTimeout(() => {
+        if (streakEl.classList.contains("is-word-gone")) streakWordEl.textContent = "";
+      }, STREAK_WORD_FADE_MS + 200);
+    }, STREAK_WORD_HOLD_MS);
+    return;
+  }
+
+  window.clearTimeout(streakDimTimer);
+  window.clearTimeout(streakLeaveTimer);
+  streakEl.classList.remove("is-quiet", "is-dim", "is-leaving");
+  streakEl.classList.add("is-on");
+}
+
+function showPlain(text: string): void {
+  form.classList.remove("is-under-stack");
+  scroll.dataset.mode = "prompt";
+  scroll.replaceChildren();
+  setChoices([]);
+  const pre = document.createElement("pre");
+  pre.className = "log";
+  pre.textContent = text;
+  scroll.append(pre);
+}
+
+function askName(editing: boolean, note = ""): void {
+  phase = { type: "ask-name", editing };
+  const current = loadPlayerName();
+  const prompt = editing
+    ? `Name is ${current || "(none)"}. Type a new one, or Enter to keep it.`
+    : "Name for the scoreboard? Enter to skip.";
+  showFrame(note ? `${note}\n\n${prompt}` : prompt);
+}
+
+function handleName(raw: string, editing: boolean): void {
+  nameDecided = true;
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    showMenu(editing ? "Name kept." : "");
+    return;
+  }
+  const name = normalizeName(trimmed);
+  if (!name) {
+    askName(editing, "Letters, digits, spaces, dots, underscores, or hyphens only, up to 24.");
+    return;
+  }
+  savePlayerName(name);
+  maybePostHigh();
+  showMenu(`Name set to ${name}.`);
+}
+
+/** Post the saved best once. A failed try can run again; test runs and fresh runs never do. */
+function maybePostHigh(): void {
+  const name = loadPlayerName();
+  if (!name || !progressIsPersisted() || testMode || progress.highWater <= 0) return;
+  if (!shouldPostScore(name, progress.highWater)) return;
+  void submitHighScore(name, progress.highWater);
+}
+
+function enterMenu(note = ""): void {
+  if (!nameDecided) {
+    askName(false, note);
+    return;
+  }
+  showMenu(note);
+}
+
+function openBoard(): void {
+  phase = { type: "board" };
+  showPlain("Leaderboard\n-----------\n\nLooking...");
+  void fetchTop(10).then((rows) => {
+    if (phase.type !== "board") return;
+    const ranked = rankScores(rows).slice(0, 10);
+    const lines = ["Leaderboard", "-----------", ""];
+    if (ranked.length === 0) lines.push("Scoreboard is quiet right now.");
+    else {
+      for (const row of ranked) lines.push(`${row.rank}) ${row.username}    ${row.score}`);
+    }
+    lines.push("", "Enter to return.");
+    showPlain(lines.join("\n"));
+  });
+}
+
 function renderChrome(): void {
   const tier = highestUnlocked(progress);
   const nextHud = `score ${progress.score}   best ${progress.highWater}`;
@@ -487,6 +773,7 @@ function setTestTag(on: boolean): void {
 /** Every topic, in memory only. The saved score is left alone, and unlock reveals stay off. */
 function enterTestMode(): void {
   testMode = true;
+  setPaceTesting(true);
   keepSavedProgress();
   progress = withFullUnlock(progress);
   renderChrome();
@@ -500,6 +787,7 @@ function enterTestMode(): void {
 /** Fresh unsaved run. Reload of the plain URL brings the saved score back. */
 function leaveTestForFresh(): void {
   testMode = false;
+  setPaceTesting(false);
   setTestTag(false);
   openAsNewPlayer();
   replaceQuery((params) => {
@@ -513,18 +801,44 @@ function toggleTestMode(): void {
   else enterTestMode();
 }
 
+function consumeSteadyPreview(): void {
+  if (!import.meta.env.DEV && !testMode) return;
+  const raw = new URL(window.location.href).searchParams.get("steady");
+  if (raw === null || raw === "" || !Number.isFinite(Number(raw))) return;
+  seekSteady(Number(raw));
+  pinSteadyPreview();
+}
+
+function consumeStreakPreview(): void {
+  if (!import.meta.env.DEV && !testMode) return;
+  const url = new URL(window.location.href);
+  const rawGen = url.searchParams.get("gen");
+  if (rawGen !== null && rawGen !== "" && Number.isFinite(Number(rawGen))) {
+    streakGenPreview = Math.max(0, Math.min(1_000_000, Math.floor(Number(rawGen))));
+  }
+  const raw = url.searchParams.get("streak");
+  if (raw === null || raw === "" || !Number.isFinite(Number(raw))) return;
+  seekStreak(Number(raw));
+}
+
 function consumeSessionQuery(): void {
   const url = new URL(window.location.href);
   if (url.searchParams.get("test") === "1") {
     enterTestMode();
+    consumeStreakPreview();
+    consumeSteadyPreview();
     return;
   }
   if (url.searchParams.get("new") === "1") {
     openAsNewPlayer();
     replaceQuery((params) => params.delete("new"));
+    consumeStreakPreview();
+    consumeSteadyPreview();
     return;
   }
   consumeUnlockQuery();
+  consumeStreakPreview();
+  consumeSteadyPreview();
 }
 
 function applyFullUnlock(): void {
@@ -587,7 +901,7 @@ function menuText(): string {
   lines.push("A wrong answer costs the same as a correct one. Arithmetic is 100, and each later topic doubles that.");
   lines.push("The next topic opens only after you have solved enough of the one before it.");
   lines.push("");
-  lines.push("Enter a number, Q to quit, or RESET to clear your score.");
+  lines.push("Enter a number, Q to quit, RESET to clear your score, NAME to rename, or BOARD for the top 10.");
   return lines.join("\n");
 }
 
@@ -811,6 +1125,7 @@ function startPlay(ctx: PlayContext, problem?: Problem): void {
 function award(correct: boolean): ReturnType<typeof applyResult>["unlocked"] {
   syncPaceLoad();
   noteAnswer(correct, playingLevel(), performance.now());
+  const previousHigh = progress.highWater;
   if (correct) {
     const counted = noteCorrect(tease);
     tease = counted.state;
@@ -822,6 +1137,8 @@ function award(correct: boolean): ReturnType<typeof applyResult>["unlocked"] {
   const result = applyResult(progress, correct, playingTierId());
   progress = result.progress;
   saveProgress(progress);
+  paintStreak(noteStreak(correct), !correct);
+  if (progress.highWater > previousHigh) maybePostHigh();
   renderChrome();
   if (result.unlocked.length > 0) {
     document.body.classList.remove("is-revealing");
@@ -881,8 +1198,16 @@ function handleMenu(raw: string): void {
     showMenu();
     return;
   }
+  if (lower === "name") {
+    askName(true);
+    return;
+  }
+  if (lower === "board") {
+    openBoard();
+    return;
+  }
   if (!/^\d+$/.test(cmd)) {
-    showMenu("Please enter a number, Q to quit, or RESET.");
+    showMenu("Please enter a number, Q to quit, RESET, NAME, or BOARD.");
     return;
   }
   const n = Number(cmd);
@@ -892,7 +1217,7 @@ function handleMenu(raw: string): void {
   if (n === 4) return askLevel("Division", { kind: "dividend" });
   const tier = TIERS[n - 4];
   if (!tier || n < 5 || !tierIsOpen(progress, tier)) {
-    showMenu("Please enter a menu number, Q to quit, or RESET.");
+    showMenu("Please enter a menu number, Q to quit, RESET, NAME, or BOARD.");
     return;
   }
   askLevel(tier.title, { kind: "play", tierId: tier.id });
@@ -1465,7 +1790,7 @@ function handle(raw: string): void {
     case "welcome":
       if (raw.trim().toLowerCase() === "test") {
         toggleTestMode();
-        showMenu(
+        enterMenu(
           testMode
             ? "Test mode. Every topic is open, and your saved score stays put."
             : "Fresh player. Your saved score is still in this browser. Reload to return to it.",
@@ -1474,11 +1799,11 @@ function handle(raw: string): void {
       }
       if (raw.trim().toLowerCase() === "new") {
         leaveTestForFresh();
-        showMenu("New player screen. Your saved score is still in this browser. Reload to return to it.");
+        enterMenu("New player screen. Your saved score is still in this browser. Reload to return to it.");
         return;
       }
       if (raw.trim().toLowerCase() === "unlockall") applyFullUnlock();
-      showMenu();
+      enterMenu();
       return;
     case "menu":
       handleMenu(raw);
@@ -1503,6 +1828,12 @@ function handle(raw: string): void {
       return;
     case "secret":
       handleSecret(raw, phase);
+      return;
+    case "ask-name":
+      handleName(raw, phase.editing);
+      return;
+    case "board":
+      showMenu();
       return;
     case "confirm-reset":
       if (raw.trim().toLowerCase() === "reset") {
@@ -1661,5 +1992,9 @@ window.setInterval(followPace, 250);
 
 consumeSessionQuery();
 renderChrome();
+paintStreak(0, false);
+const streakPreview = currentStreak();
+if (streakPreview >= STREAK_SHOW_AT) paintStreak(streakPreview, false);
+maybePostHigh();
 showWelcome();
 input.focus();

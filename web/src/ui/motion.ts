@@ -83,6 +83,8 @@ let sparkBudget = 0;
 let shown = 0;
 /** Steady count at the moment the rings were first faint on screen. Earlier answers do not count. */
 let stageAnchor = -1;
+/** Dev preview measures rings from zero, so a jumped steady count is visible. */
+let steadyPinned = false;
 /** Uncapped charge. It climbs only while the rings are already spinning hard. */
 let surge = 0;
 let thirdIn = 0;
@@ -93,11 +95,15 @@ let fourthHold = 0;
 let fifthIn = 0;
 let fifthHold = 0;
 let ringSpin = 0;
+/** Ring ink is drawn here first, so a soft mask cannot erase motes or the other cluster. */
+let ringLayer: HTMLCanvasElement | null = null;
 /** Precession of the right-hand rings. The left cluster stays in the screen plane. */
 let gyroRoll = 0;
 let gyroWobble = 0;
 let solidBudget = 0;
 let solids: Solid[] = [];
+/** Icosahedron at 120 steady answers, dodecahedron at 180. Medium scale is 1. */
+let platonic: PlatonicGuest[] = [];
 let embers: Ember[] = [];
 let ambientSteady = 0;
 let ambientSince = 0;
@@ -116,6 +122,18 @@ interface Solid {
   tilt: number;
   charge: number;
   evolved: boolean;
+}
+
+interface PlatonicGuest {
+  mesh: Wireframe;
+  gate: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  spin: number;
+  tilt: number;
 }
 
 interface Ember {
@@ -172,16 +190,17 @@ function ramp(value: number, start: number, end: number): number {
 }
 
 /**
- * Medium counts. Easy and hard scale every gate by the same amount,
- * so the gaps between evolutions stay in the same proportion.
+ * Medium counts. Easy and hard scale every gate by the same amount.
+ * The first ring brightens, then grows its wave, then glows, with real
+ * gaps between those steps. The third and later rings stay where they were.
  */
 const MEDIUM_GATES = {
-  white: 7,
-  teeth: 9,
-  glowStart: 16,
-  glow: 26,
-  shapes: 34,
-  surge: 34,
+  white: 14,
+  teeth: 24,
+  glowStart: 24,
+  glow: 34,
+  shapes: 40,
+  surge: 40,
   third: 42,
   fourth: 84,
   fifth: 126,
@@ -281,8 +300,9 @@ export function ringRadii(r1: number, bound: number, fourthIn: number, fifthIn: 
 
 /**
  * Ring stages are counted in steady right answers, after the rings have appeared.
- * On medium, seven answers bring them to white. Teeth come in next. Glow waits
- * another stretch, then builds, and each later stage keeps that kind of gap.
+ * On medium the first ring takes fourteen answers to turn white. The wave
+ * finishes at twenty-four, the glow at thirty-four. The third ring is still
+ * forty-two, and the later rings are unchanged.
  */
 export function ringStage(steady: number, scale = momentumScale): RingStage {
   const whiteEnd = MEDIUM_GATES.white * scale;
@@ -302,6 +322,225 @@ export function ringStage(steady: number, scale = momentumScale): RingStage {
   };
 }
 
+export interface RingBeyond {
+  /** Fractal detail on the fifth ring. Grows with the level, capped at 3. */
+  depth: number;
+  /** Completed levels after the fifth. One per 42 steady answers. Unbounded. */
+  rings: number;
+  /** 0..1 fade of the next level. */
+  into: number;
+  /** How many 42-answer spans have passed since the fifth ring. Unbounded. */
+  steps: number;
+}
+
+/**
+ * The fifth ring is not the end. Every further span of 42 steady answers
+ * (the same gap as third → fourth → fifth) advances the logical level.
+ * Gates at 42, 84, and 126 do not move. Drawing caps at eight rings.
+ */
+export function pinSteadyPreview(): void {
+  steadyPinned = true;
+}
+
+export function ringBeyond(steady: number, scale = momentumScale): RingBeyond {
+  const fifthAt = MEDIUM_GATES.fifth * scale;
+  const span = (MEDIUM_GATES.fifth - MEDIUM_GATES.fourth) * scale;
+  if (!Number.isFinite(steady) || steady <= fifthAt || !(span > 0)) {
+    return { depth: 0, rings: 0, into: 0, steps: 0 };
+  }
+  const steps = (steady - fifthAt) / span;
+  const whole = Math.floor(steps);
+  return {
+    depth: Math.min(3, steps),
+    rings: whole,
+    into: steps - whole,
+    steps,
+  };
+}
+
+/** Same contract as ringBeyond. Later drawing must not invent a second meaning. */
+export function ringEvolution(steady: number, scale = momentumScale): RingBeyond {
+  return ringBeyond(steady, scale);
+}
+
+const DETAIL_RINGS = 8;
+const THIN_RINGS = 24;
+const DETAIL_T = [0.25, 0.5, 0.75, 0.125, 0.375, 0.625, 0.875, 0.08];
+
+export interface RingContribution {
+  /** 0 is a detailed ring, 1 is a thin compressed ring, 2 is the shared fractal band. */
+  mode: 0 | 1 | 2;
+  /** Distance from the fourth ring toward the fifth. */
+  t: number;
+}
+
+function vanDerCorput(index: number): number {
+  let n = Math.max(0, index);
+  let result = 0;
+  let weight = 0.5;
+  while (n > 0 && weight > 1e-8) {
+    if (n % 2) result += weight;
+    n = Math.floor(n / 2);
+    weight *= 0.5;
+  }
+  return result;
+}
+
+/**
+ * Where one logical level after the fifth ring would sit.
+ * The painter does not pack these into the gap anymore. ringPicture draws
+ * at most eight rings, then morphs them. This contract stays so the level
+ * count can keep climbing without adding strokes.
+ */
+export function ringContribution(level: number, total: number): RingContribution {
+  if (!Number.isFinite(level) || !Number.isFinite(total)) return { mode: 2, t: 0.5 };
+  const safeLevel = Math.max(0, Math.floor(level));
+  const safeTotal = Math.max(safeLevel + 1, Math.floor(total));
+  if (safeLevel < DETAIL_RINGS) return { mode: 0, t: DETAIL_T[safeLevel] };
+  const overflowIndex = safeLevel - DETAIL_RINGS;
+  const overflow = Math.max(0, safeTotal - DETAIL_RINGS);
+  const collapsed = Math.max(0, overflow - THIN_RINGS);
+  const t = 0.06 + vanDerCorput(overflowIndex + 1) * 0.88;
+  if (overflowIndex < collapsed) return { mode: 2, t };
+  return { mode: 1, t };
+}
+
+/** Drawn rings. The logical level in ringBeyond is not capped. */
+export const RING_SLOT_CAP = 8;
+
+const KOCH_BASE = 8;
+const KOCH_LEVELS = 4;
+/** Vertices of every Koch triangle, including levels that are still fading in. */
+const KOCH_POINTS = KOCH_BASE * (1 + 2 + 4 + 8) * 3;
+const APOLLO_CIRCLES = 36;
+const APOLLO_TIERS = 3;
+/** A helix needs a dense sample or the spring reads as a polygon. */
+const TORUS_SAMPLES = 480;
+const SPIRO_SAMPLES = 360;
+/**
+ * Samples for slots 0 through 7. The outer slots reach the screen, so they
+ * take more of the budget. The sum matches the previous 8 by 72 allotment.
+ */
+const MORPH_SLOT_POINTS = [40, 40, 40, 40, 48, 72, 136, 160];
+/** One pass over every slot. A second Reuleaux stroke can land on each of them. */
+const MORPH_STROKES = MORPH_SLOT_POINTS.reduce((sum, count) => sum + count, 0);
+
+/**
+ * Samples the painter may spend, at every momentum including 2000 and 1e6.
+ * Koch depth, bubble tiers, and spirograph loops change. This number does not.
+ */
+export const RING_DRAW_BUDGET =
+  KOCH_POINTS + APOLLO_CIRCLES + TORUS_SAMPLES + SPIRO_SAMPLES + MORPH_STROKES * 2;
+
+export type RingMorphKind = "reuleaux" | "squircle" | "hypocycloid" | "lissajous";
+
+export interface RingMorph {
+  slot: number;
+  family: number;
+  kind: RingMorphKind;
+  /** 0 is the previous form. 1 is this family. */
+  amount: number;
+  /** Differs by family and slot, so a later cycle is not a copy. */
+  seed: number;
+  /** Cusps, sides, or a packed Lissajous pair. Stays small. */
+  shape: number;
+}
+
+export interface RingPicture {
+  /** Rings with a stroke, from 1 to 8. */
+  drawn: number;
+  budget: number;
+  koch: { on: boolean; levels: number; points: number };
+  apollo: { on: boolean; circles: number; tiers: number };
+  torus: { on: boolean; samples: number };
+  spiro: { on: boolean; samples: number; loops: number };
+  morphs: RingMorph[];
+}
+
+const MORPH_KINDS: readonly RingMorphKind[] = ["reuleaux", "squircle", "hypocycloid", "lissajous"];
+
+function morphSeedInt(family: number, slot: number): number {
+  let x = Math.imul(family + 1, 374761393) ^ Math.imul(slot + 1, 668265263);
+  x = Math.imul(x ^ (x >>> 13), 1274126177);
+  return x >>> 0;
+}
+
+function morphSpec(family: number, slot: number): { kind: RingMorphKind; shape: number; seed: number } {
+  const seed = morphSeedInt(family, slot);
+  if (family <= 0) return { kind: "reuleaux", shape: 3, seed };
+  if (family === 1) return { kind: "squircle", shape: 4, seed };
+  if (family === 2) return { kind: "hypocycloid", shape: 5, seed };
+  if (family === 3) return { kind: "lissajous", shape: 32, seed };
+  const kind = MORPH_KINDS[morphSeedInt(family, 17) % MORPH_KINDS.length];
+  if (kind === "squircle") return { kind, shape: 4, seed };
+  if (kind === "hypocycloid") return { kind, shape: 5 + (family % 5), seed };
+  if (kind === "lissajous") return { kind, shape: (2 + (family % 5)) * 10 + (3 + (slot % 4)), seed };
+  return { kind, shape: 3, seed };
+}
+
+function kochLevels(steps: number): number {
+  if (!(steps > 0)) return 1;
+  if (steps >= 1) return KOCH_LEVELS;
+  return Math.min(KOCH_LEVELS, 1 + Math.floor(steps * KOCH_LEVELS));
+}
+
+function apolloTiers(steps: number): number {
+  if (steps < 1) return 0;
+  return Math.min(APOLLO_TIERS, 1 + Math.floor(steps - 1));
+}
+
+function spiroLoops(steps: number): number {
+  if (steps < 3) return 0;
+  return 3 + (Math.floor(steps - 3) % 8);
+}
+
+/**
+ * What the rings draw at this momentum.
+ * 126 Koch, 168 Apollonian, 210 torus, 252 spirograph.
+ * From 294 on, one inner ring morphs every 42. No ninth ring.
+ */
+export function ringPicture(steady: number, scale = momentumScale): RingPicture {
+  const stage = ringStage(steady, scale);
+  const steps = ringBeyond(steady, scale).steps;
+  let drawn = 1;
+  if (steady >= MEDIUM_GATES.glowStart * scale) drawn = 2;
+  if (stage.third) drawn = 3;
+  if (stage.fourth) drawn = 4;
+  if (stage.fifth) drawn = 5;
+  if (steps >= 1) drawn = 6;
+  if (steps >= 2) drawn = 7;
+  if (steps >= 3) drawn = 8;
+  const morphs: RingMorph[] = [];
+  const clock = steps - 4;
+  if (clock >= 0) {
+    const completed = Math.floor(clock);
+    const frac = clock - completed;
+    for (let slot = 0; slot < RING_SLOT_CAP; slot += 1) {
+      const mod = ((completed - slot) % RING_SLOT_CAP + RING_SLOT_CAP) % RING_SLOT_CAP;
+      const index = completed - mod;
+      if (index < 0) continue;
+      const spec = morphSpec(Math.floor(index / RING_SLOT_CAP), slot);
+      morphs.push({
+        slot,
+        family: Math.floor(index / RING_SLOT_CAP),
+        kind: spec.kind,
+        amount: index < completed ? 1 : frac,
+        seed: spec.seed,
+        shape: spec.shape,
+      });
+    }
+  }
+  return {
+    drawn,
+    budget: RING_DRAW_BUDGET,
+    koch: { on: stage.fifth, levels: stage.fifth ? kochLevels(steps) : 0, points: KOCH_POINTS },
+    apollo: { on: steps >= 1, circles: steps >= 1 ? APOLLO_CIRCLES : 0, tiers: apolloTiers(steps) },
+    torus: { on: steps >= 2, samples: steps >= 2 ? TORUS_SAMPLES : 0 },
+    spiro: { on: steps >= 3, samples: steps >= 3 ? SPIRO_SAMPLES : 0, loops: spiroLoops(steps) },
+    morphs,
+  };
+}
+
 export function stepThird(third: number, hold: number, ready: boolean, dt: number): ThirdStep {
   if (dt <= 0) return { third, hold };
   const nextHold = ready ? hold + dt : hold * Math.exp(-dt / 5);
@@ -315,7 +554,55 @@ export function stepThird(third: number, hold: number, ready: boolean, dt: numbe
 
 type V3 = [number, number, number];
 
-const WIREFRAMES: { verts: V3[]; edges: [number, number][] }[] = [
+type Wireframe = { verts: V3[]; edges: [number, number][] };
+
+/** Edge length is the shortest positive pair distance, so the mesh stays edges only. */
+function meshFrom(verts: V3[]): Wireframe {
+  let nearest = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < verts.length; i += 1) {
+    for (let j = i + 1; j < verts.length; j += 1) {
+      const d = Math.hypot(verts[i][0] - verts[j][0], verts[i][1] - verts[j][1], verts[i][2] - verts[j][2]);
+      if (d > 1e-6 && d < nearest) nearest = d;
+    }
+  }
+  const edges: [number, number][] = [];
+  const limit = nearest * 1.04;
+  for (let i = 0; i < verts.length; i += 1) {
+    for (let j = i + 1; j < verts.length; j += 1) {
+      const d = Math.hypot(verts[i][0] - verts[j][0], verts[i][1] - verts[j][1], verts[i][2] - verts[j][2]);
+      if (d <= limit) edges.push([i, j]);
+    }
+  }
+  return { verts, edges };
+}
+
+function signedAxes(x: number, y: number, z: number): V3[] {
+  const xs = x === 0 ? [0] : [x, -x];
+  const ys = y === 0 ? [0] : [y, -y];
+  const zs = z === 0 ? [0] : [z, -z];
+  const out: V3[] = [];
+  for (const sx of xs) {
+    for (const sy of ys) {
+      for (const sz of zs) out.push([sx, sy, sz]);
+    }
+  }
+  return out;
+}
+
+const PHI = (1 + Math.sqrt(5)) / 2;
+const ICOSAHEDRON = meshFrom([
+  ...signedAxes(0, 1, PHI),
+  ...signedAxes(1, PHI, 0),
+  ...signedAxes(PHI, 0, 1),
+]);
+const DODECAHEDRON = meshFrom([
+  ...signedAxes(1, 1, 1),
+  ...signedAxes(0, 1 / PHI, PHI),
+  ...signedAxes(1 / PHI, PHI, 0),
+  ...signedAxes(PHI, 0, 1 / PHI),
+]);
+
+const WIREFRAMES: Wireframe[] = [
   {
     verts: [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]],
     edges: [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]],
@@ -2737,6 +3024,406 @@ function burstSolid(solid: Solid): void {
   }
 }
 
+interface MotifPoint {
+  x: number;
+  y: number;
+}
+
+function frameRadii(base: RingRadii, cap: number, steps: number): number[] {
+  const inner = [base.r1, base.r2, base.r3, base.r4, base.r5];
+  const opened = Math.min(3, Math.max(0, steps));
+  const room = cap - base.r5;
+  const out = inner.slice();
+  // A tight cap is the side cluster: stay inside it so the problem lane stays empty.
+  // A wide cap is the centered screen: rings 6-8 sit well outside ring 5.
+  if (room <= base.r5 * 0.2) {
+    const extras = Math.min(3, Math.ceil(opened - 1e-6));
+    const count = 5 + Math.max(0, extras);
+    const limit = Math.max(inner[0] + 4, Math.min(base.r5, cap));
+    for (let i = 0; i < count; i += 1) {
+      out[i] = inner[0] + ((limit - inner[0]) * i) / Math.max(1, count - 1);
+    }
+    if (extras === 0) {
+      out[0] = inner[0];
+      out[1] = inner[1];
+      out[2] = inner[2];
+      out[3] = inner[3];
+      out[4] = inner[4];
+    }
+    while (out.length < RING_SLOT_CAP) out.push(out[out.length - 1] ?? limit);
+    return out;
+  }
+  const gates = [0.28, 0.58, 1];
+  for (let i = 0; i < 3; i += 1) {
+    const target = base.r5 + room * gates[i];
+    const arrive = Math.min(1, Math.max(0, opened - i));
+    out.push(base.r5 + (target - base.r5) * arrive);
+  }
+  return out;
+}
+
+function reuleauxUnit(t: number, phase: number): MotifPoint {
+  const turns = t * 3;
+  const seg = Math.min(2, Math.floor(turns));
+  const along = turns - seg;
+  const vert = (k: number) => {
+    const angle = phase - Math.PI / 2 + ((k % 3) * 2 * Math.PI) / 3;
+    return { x: Math.cos(angle), y: Math.sin(angle) };
+  };
+  const center = vert(seg);
+  const from = vert(seg + 1);
+  const to = vert(seg + 2);
+  let start = Math.atan2(from.y - center.y, from.x - center.x);
+  let delta = Math.atan2(to.y - center.y, to.x - center.x) - start;
+  while (delta <= -Math.PI) delta += Math.PI * 2;
+  while (delta > Math.PI) delta -= Math.PI * 2;
+  const angle = start + delta * along;
+  const side = Math.hypot(from.x - center.x, from.y - center.y);
+  return { x: center.x + Math.cos(angle) * side, y: center.y + Math.sin(angle) * side };
+}
+
+function squircleUnit(t: number, phase: number): MotifPoint {
+  const angle = t * Math.PI * 2 + phase;
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  const exp = 0.52;
+  return { x: Math.sign(c) * Math.abs(c) ** exp, y: Math.sign(s) * Math.abs(s) ** exp };
+}
+
+function hypoUnit(t: number, cusps: number, phase: number): MotifPoint {
+  const k = Math.max(3, cusps);
+  const radius = 1;
+  const wheel = radius / k;
+  const pen = wheel * 0.7;
+  const angle = t * Math.PI * 2 + phase;
+  const turns = ((radius - wheel) / wheel) * angle;
+  return {
+    x: (radius - wheel) * Math.cos(angle) + pen * Math.cos(turns),
+    y: (radius - wheel) * Math.sin(angle) - pen * Math.sin(turns),
+  };
+}
+
+function lissajousUnit(t: number, shape: number, phase: number): MotifPoint {
+  const a = Math.max(1, Math.floor(shape / 10));
+  const b = Math.max(1, shape % 10);
+  const angle = t * Math.PI * 2;
+  const u = Math.sin(a * angle + phase);
+  const v = Math.sin(b * angle);
+  const tube = 0.18;
+  const radial = 1 + tube * u;
+  const side = tube * v * 0.7;
+  return {
+    x: radial * Math.cos(angle) - side * Math.sin(angle),
+    y: radial * Math.sin(angle) + side * Math.cos(angle),
+  };
+}
+
+function morphUnit(kind: RingMorphKind, shape: number, seed: number, t: number): MotifPoint {
+  const phase = (seed % 1000) / 1000 * 0.9;
+  if (kind === "reuleaux") return reuleauxUnit(t, phase);
+  if (kind === "squircle") return squircleUnit(t, phase);
+  if (kind === "hypocycloid") return hypoUnit(t, shape, phase);
+  return lissajousUnit(t, shape, phase);
+}
+
+function morphSamples(slot: number): number {
+  return MORPH_SLOT_POINTS[slot] ?? MORPH_SLOT_POINTS[MORPH_SLOT_POINTS.length - 1] ?? 40;
+}
+
+/** One morph around the origin. The same spin leaves it still. A new spin turns it. */
+export function morphOutline(
+  rad: number,
+  kind: RingMorphKind,
+  shape: number,
+  seed: number,
+  slot: number,
+  spin: number,
+): MotifPoint[] {
+  if (rad < 2) return [];
+  const count = morphSamples(slot);
+  const raw: MotifPoint[] = [];
+  let min = Number.POSITIVE_INFINITY;
+  let max = 0.001;
+  for (let i = 0; i < count; i += 1) {
+    const point = morphUnit(kind, shape, seed, i / count);
+    raw.push(point);
+    const dist = Math.hypot(point.x, point.y);
+    min = Math.min(min, dist);
+    max = Math.max(max, dist);
+  }
+  if (!Number.isFinite(min) || raw.length < 3) return [];
+  // The nearest point stays on the old ring. The shape bulges outward, never into the problem.
+  const ratio = max / Math.max(min, 0.001);
+  const bulge = Math.min(0.55, Math.max(0, ratio - 1));
+  // Neighbors turn opposite ways, at the same rate as the ring teeth.
+  const turn = spin * (slot % 2 === 0 ? 1 : -1);
+  const c = Math.cos(turn);
+  const s = Math.sin(turn);
+  return raw.map((point) => {
+    const dist = Math.hypot(point.x, point.y);
+    const along = max === min ? 1 : (dist - min) / (max - min);
+    const outR = rad * (1 + along * bulge);
+    const scale = dist > 0.001 ? outR / dist : 0;
+    const x = point.x * scale;
+    const y = point.y * scale;
+    return { x: x * c - y * s, y: x * s + y * c };
+  });
+}
+
+function strokeMorph(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rad: number,
+  kind: RingMorphKind,
+  shape: number,
+  seed: number,
+  slot: number,
+  spin: number,
+): void {
+  const placed = morphOutline(rad, kind, shape, seed, slot, spin).map((point) => ({
+    x: cx + point.x,
+    y: cy + point.y,
+  }));
+  if (placed.length < 3) return;
+  const mid = (index: number) => {
+    const a = placed[index];
+    const b = placed[(index + 1) % placed.length];
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  };
+  // Curves through the samples, so a large ring does not read as a polyline.
+  const start = mid(placed.length - 1);
+  ctx.beginPath();
+  ctx.moveTo(start.x, start.y);
+  for (let i = 0; i < placed.length; i += 1) {
+    const next = mid(i);
+    const point = placed[i];
+    ctx.quadraticCurveTo(point.x, point.y, next.x, next.y);
+  }
+  ctx.closePath();
+  ctx.stroke();
+}
+
+function paintKoch(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rad: number,
+  bump: number,
+  levels: number,
+  fade: number,
+  spin: number,
+  alpha: number,
+): void {
+  if (alpha < 0.02 || rad < 2 || bump < 1 || levels < 1) return;
+  const limit = Math.min(KOCH_LEVELS, levels);
+  ctx.save();
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.strokeStyle = "rgb(255, 255, 255)";
+  ctx.lineWidth = 1.15;
+  const fringe = (x0: number, y0: number, x1: number, y1: number, level: number) => {
+    if (level > limit) return;
+    const midX = (x0 + x1) / 2;
+    const midY = (y0 + y1) / 2;
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const len = Math.hypot(dx, dy) || 1;
+    let nx = -dy / len;
+    let ny = dx / len;
+    if (nx * (midX - cx) + ny * (midY - cy) < 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+    const height = bump * 0.46 ** (level - 1);
+    const tipX = midX + nx * height;
+    const tipY = midY + ny * height;
+    ctx.globalAlpha = alpha * (level < limit ? 0.9 : fade);
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(tipX, tipY);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+    if (level === limit) return;
+    fringe(x0, y0, tipX, tipY, level + 1);
+    fringe(tipX, tipY, x1, y1, level + 1);
+  };
+  for (let i = 0; i < KOCH_BASE; i += 1) {
+    const a0 = spin + (i / KOCH_BASE) * Math.PI * 2;
+    const a1 = spin + ((i + 0.62) / KOCH_BASE) * Math.PI * 2;
+    fringe(cx + Math.cos(a0) * rad, cy + Math.sin(a0) * rad, cx + Math.cos(a1) * rad, cy + Math.sin(a1) * rad, 1);
+  }
+  ctx.restore();
+}
+
+function paintApollo(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rad: number,
+  cap: number,
+  steps: number,
+  spin: number,
+  alpha: number,
+): void {
+  if (alpha < 0.02 || steps < 1 || rad < 2) return;
+  const size = [0.1, 0.052, 0.028];
+  ctx.save();
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = "rgb(255, 255, 255)";
+  ctx.lineWidth = 1.05;
+  for (let tier = 0; tier < APOLLO_TIERS; tier += 1) {
+    const shown = tier === 0 ? 1 : Math.min(1, Math.max(0, steps - tier));
+    if (shown <= 0.02) continue;
+    const count = APOLLO_CIRCLES / APOLLO_TIERS;
+    const room = Math.max(0, cap - rad);
+    const bubble = Math.min(rad * size[tier], Math.max(1.4, room * 0.55 + rad * size[tier] * 0.35));
+    ctx.globalAlpha = alpha * shown * (0.85 - tier * 0.18);
+    for (let i = 0; i < count; i += 1) {
+      const shift = tier === 0 ? 0 : tier === 1 ? 0.5 : 0.25;
+      const angle = spin * (tier % 2 === 0 ? 1 : -1) + ((i + shift) / count) * Math.PI * 2;
+      const place = rad + (tier === 1 ? bubble * 0.25 : tier === 2 ? -bubble * 0.15 : 0);
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(angle) * place, cy + Math.sin(angle) * place, bubble, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function paintTorus(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rad: number,
+  cap: number,
+  spin: number,
+  alpha: number,
+): void {
+  if (alpha < 0.02 || rad < 2) return;
+  const coils = 16;
+  const tube = Math.min(rad * 0.16, Math.max(rad * 0.11, (cap - rad) * 0.35));
+  const pts: { x: number; y: number; z: number }[] = [];
+  for (let i = 0; i < TORUS_SAMPLES; i += 1) {
+    const t = i / TORUS_SAMPLES;
+    const around = t * Math.PI * 2 + spin;
+    const roll = t * Math.PI * 2 * coils - spin * 2.6;
+    const radial = rad + tube * Math.cos(roll);
+    const lift = tube * Math.sin(roll);
+    const rx = Math.cos(around);
+    const ry = Math.sin(around);
+    pts.push({
+      x: cx + radial * rx + lift * -ry * 0.92,
+      y: cy + radial * ry + lift * rx * 0.92,
+      z: Math.sin(roll),
+    });
+  }
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.strokeStyle = "rgb(255, 255, 255)";
+  for (let i = 0; i < TORUS_SAMPLES; i += 1) {
+    const a = pts[i];
+    const b = pts[(i + 1) % TORUS_SAMPLES];
+    const light = 0.28 + 0.72 * (a.z * 0.5 + 0.5);
+    ctx.globalAlpha = alpha * light;
+    ctx.lineWidth = 1.15 + light * 2.2;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function paintSpiro(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rad: number,
+  loops: number,
+  spin: number,
+  alpha: number,
+): void {
+  if (alpha < 0.02 || rad < 2 || loops < 3) return;
+  const wheel = 1 / loops;
+  const pen = wheel * 0.78;
+  const reach = 1 + wheel + pen;
+  const scale = rad / reach;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.strokeStyle = "rgb(255, 255, 255)";
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  for (let i = 0; i < SPIRO_SAMPLES; i += 1) {
+    const angle = (i / SPIRO_SAMPLES) * Math.PI * 2 + spin;
+    const turn = ((1 + wheel) / wheel) * angle;
+    const x = cx + ((1 + wheel) * Math.cos(angle) - pen * Math.cos(turn)) * scale;
+    const y = cy + ((1 + wheel) * Math.sin(angle) - pen * Math.sin(turn)) * scale;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.stroke();
+  ctx.restore();
+}
+
+function ringScratch(source: HTMLCanvasElement): CanvasRenderingContext2D | null {
+  if (typeof document === "undefined") return null;
+  if (!ringLayer) ringLayer = document.createElement("canvas");
+  if (ringLayer.width !== source.width || ringLayer.height !== source.height) {
+    ringLayer.width = source.width;
+    ringLayer.height = source.height;
+  }
+  const off = ringLayer.getContext("2d");
+  if (!off) return null;
+  off.setTransform(1, 0, 0, 1, 0, 0);
+  off.clearRect(0, 0, ringLayer.width, ringLayer.height);
+  return off;
+}
+
+/**
+ * The cluster fades out at its reach and around the clear center.
+ * Both fades are gradients. Nothing is cut on a circle.
+ */
+function softenRingBounds(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  outer: number,
+  hole: number,
+  innerRing: number,
+  feather = 0,
+): void {
+  if (outer < 4) return;
+  const outerFeather = feather > 0
+    ? Math.min(outer * 0.45, feather)
+    : Math.min(56, Math.max(30, outer * 0.1), outer * 0.4);
+  const pad = outer + 8;
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.shadowBlur = 0;
+  ctx.globalCompositeOperation = "destination-in";
+  const keep = ctx.createRadialGradient(cx, cy, Math.max(0, outer - outerFeather), cx, cy, outer);
+  keep.addColorStop(0, "rgba(0, 0, 0, 1)");
+  keep.addColorStop(1, "rgba(0, 0, 0, 0)");
+  ctx.fillStyle = keep;
+  ctx.fillRect(cx - pad, cy - pad, pad * 2, pad * 2);
+  if (hole > 2) {
+    const gap = Math.max(0, innerRing - hole);
+    const holeFeather = Math.min(48, Math.max(16, gap));
+    ctx.globalCompositeOperation = "destination-out";
+    const clear = ctx.createRadialGradient(cx, cy, hole, cx, cy, hole + holeFeather);
+    clear.addColorStop(0, "rgba(0, 0, 0, 1)");
+    clear.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = clear;
+    const box = hole + holeFeather + 4;
+    ctx.fillRect(cx - box, cy - box, box * 2, box * 2);
+  }
+  ctx.restore();
+}
+
 function drawMomentumRings(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -2754,23 +3441,35 @@ function drawMomentumRings(
   fifth: number,
   bound: number,
   maxBloom = 130,
+  shown = 0,
+  edgeRoom = 0,
 ): void {
+  const host = ctx;
+  const layer = ringScratch(host.canvas);
+  if (layer) {
+    layer.setTransform(host.getTransform());
+    ctx = layer;
+  }
   const bright = Math.min(1, Math.max(0, white));
   const edge = Math.min(1, Math.max(0, teeth));
   const halo = Math.min(1, Math.max(0, glow));
   const flare = halo > 0 ? Math.max(0, overdrive) : 0;
-  const red = Math.round(186 + (255 - 186) * bright);
-  const green = Math.round(214 + (255 - 214) * bright);
-  const alpha = Math.min(1, 0.18 + bright * 0.72);
+  const born = MEDIUM_GATES.glowStart * momentumScale;
+  const follow = ringStage(Math.max(0, shown - born));
+  const followIn = ramp(shown, born, born + 8 * momentumScale);
+  // Centered cluster only. Side clusters stay at 1 so the middle lane stays empty.
+  let glowSpread = 1;
   /**
    * One radial wash. Alpha is highest on the ring and the slope is zero
    * at both edges, so the halo dissolves instead of ending in a hard rim.
+   * The outward side can run well past the ring. The inward side stays put.
    */
   const bloom = (rad: number, reach: number, peak: number) => {
     if (reach < 2 || peak <= 0.01) return;
+    const outward = reach * glowSpread;
     const inward = reach * 0.62;
     const inner = Math.max(0, rad - inward);
-    const outer = rad + reach;
+    const outer = rad + outward;
     const span = outer - inner;
     if (span < 4) return;
     const wash = ctx.createRadialGradient(cx, cy, inner, cx, cy, outer);
@@ -2778,7 +3477,7 @@ function drawMomentumRings(
     for (let i = 0; i <= steps; i += 1) {
       const t = i / steps;
       const at = inner + span * t;
-      const dist = at >= rad ? (at - rad) / reach : inward <= 0 ? 1 : (rad - at) / inward;
+      const dist = at >= rad ? (at - rad) / outward : inward <= 0 ? 1 : (rad - at) / inward;
       const u = Math.min(1, Math.max(0, dist));
       const s = u * u * u * (u * (u * 6 - 15) + 10);
       const fade = (1 - s) * Math.exp(-2.6 * u * u);
@@ -2787,44 +3486,80 @@ function drawMomentumRings(
     ctx.shadowBlur = 0;
     ctx.globalAlpha = presence;
     ctx.fillStyle = wash;
-    ctx.beginPath();
-    ctx.arc(cx, cy, outer, 0, Math.PI * 2);
-    ctx.fill();
+    // A rect, not an arc: the wash is already clear at its outer stop.
+    ctx.fillRect(cx - outer, cy - outer, outer * 2, outer * 2);
   };
-  const paint = (rad: number, local: number) => {
+  const ink = (mix: number) => {
+    const tone = Math.min(1, Math.max(0, mix));
+    const channel = (from: number, to: number) => Math.round(from + (to - from) * tone);
+    return `rgb(${channel(128, 236)}, ${channel(128, 244)}, ${channel(136, 255)})`;
+  };
+  const ripple = (rad: number, amount: number, kind: "sine" | "sine2") => {
+    if (amount < 0.04) return;
+    const amp = rad * (0.012 + 0.04 * amount);
+    ctx.beginPath();
+    const steps = 96;
+    for (let index = 0; index <= steps; index += 1) {
+      const angle = (index / steps) * Math.PI * 2;
+      const wave = kind === "sine2"
+        ? Math.sin(angle * 3 + spin) ** 2 * 2 - 1
+        : Math.sin(angle * 5 + spin);
+      const at = rad + amp * wave;
+      const x = cx + Math.cos(angle) * at;
+      const y = cy + Math.sin(angle) * at;
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  };
+  const paint = (
+    rad: number,
+    local: number,
+    mix: number,
+    wave: number,
+    haloNow: number,
+    saw: boolean,
+  ) => {
     ctx.save();
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
-    if (halo > 0.02) {
-      const reach = Math.min(maxBloom, 20 + halo * 22 + flare * 36);
-      const peak = Math.min(0.7, (0.08 + halo * 0.34 + Math.min(0.28, flare * 0.12)) * Math.min(1, 0.35 + local));
+    if (local <= 0.02) {
+      ctx.restore();
+      return;
+    }
+    if (haloNow > 0.02) {
+      const reach = Math.min(maxBloom, 20 + haloNow * 22 + flare * 36);
+      const peak = Math.min(0.7, (0.08 + haloNow * 0.34 + Math.min(0.28, flare * 0.12)) * Math.min(1, 0.35 + local));
       bloom(rad, reach, peak);
     }
-    ctx.strokeStyle = `rgb(${red}, ${green}, 255)`;
+    const beat = still ? 1 : 0.9 + 0.1 * Math.sin(spin * 1.5) * (0.3 + mix * 0.7);
+    const pulsed = rad * (1 + (still ? 0 : Math.sin(spin * 1.15) * (0.006 + mix * 0.014)));
+    ctx.strokeStyle = ink(mix);
     ctx.shadowBlur = 0;
-    ctx.lineWidth = 1.15 + halo * 0.35 + Math.min(1.2, flare * 0.35);
-    ctx.globalAlpha = presence * local;
+    ctx.lineWidth = 1.15 + haloNow * 0.35 + Math.min(1.2, flare * 0.35);
+    ctx.globalAlpha = presence * local * beat;
     ctx.beginPath();
-    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.arc(cx, cy, pulsed, 0, Math.PI * 2);
     ctx.stroke();
-    if (edge > 0.04 && !still) {
-      const teeth = 14;
-      const trails = 1 + Math.round(edge * 4);
-      const bite = 0.07 + edge * 0.09;
-      const jut = rad * (0.045 + edge * 0.11);
+    if (saw && wave > 0.04) {
+      const points = 14;
+      const trails = still ? 0 : 1 + Math.round(wave * 4);
+      const bite = 0.07 + wave * 0.09;
+      const jut = rad * (0.045 + wave * 0.11);
       for (let trail = trails; trail >= 0; trail -= 1) {
         const lead = trail === 0;
         const fade = lead ? 1 : (1 - trail / (trails + 1)) ** 1.15 * 0.7;
-        const lag = trail * (0.045 + edge * 0.09);
-        ctx.globalAlpha = presence * local * Math.min(1, edge * 1.15) * fade;
+        const lag = trail * (0.045 + wave * 0.09);
+        ctx.globalAlpha = presence * local * Math.min(1, wave * 1.15) * fade;
         ctx.shadowBlur = 0;
         ctx.lineWidth = lead ? 1.2 : 1.45;
         ctx.beginPath();
-        for (let index = 0; index < teeth; index += 1) {
-          const angle = spin + (index / teeth) * Math.PI * 2 - lag;
+        for (let index = 0; index < points; index += 1) {
+          const angle = spin + (index / points) * Math.PI * 2 - lag;
           const spread = bite * (lead ? 0.34 : 0.5 + trail * 0.04);
-          const inner = rad - jut * 0.02;
-          const outer = rad + jut * (lead ? 1 : 0.62);
+          const inner = pulsed - jut * 0.02;
+          const outer = pulsed + jut * (lead ? 1 : 0.62);
           ctx.moveTo(cx + Math.cos(angle - spread * 0.45) * inner, cy + Math.sin(angle - spread * 0.45) * inner);
           ctx.lineTo(cx + Math.cos(angle) * outer, cy + Math.sin(angle) * outer);
           ctx.lineTo(cx + Math.cos(angle + spread) * inner, cy + Math.sin(angle + spread) * inner);
@@ -2835,24 +3570,56 @@ function drawMomentumRings(
     ctx.restore();
   };
   const radii = ringRadii(radius, bound, fourth, fifth);
-  paint(radii.r1, alpha);
-  paint(radii.r2, alpha * 0.62);
+  const beyond = ringBeyond(shown);
+  // A wide cap is the centered planar cluster. Its glow runs well past the strokes.
+  glowSpread = edgeRoom > radii.r5 * 1.2 ? 2.4 : 1;
+  const steps = beyond.steps;
+  const picture = ringPicture(shown);
+  const cap = edgeRoom > 1 ? edgeRoom : radii.r5;
+  const fitted = frameRadii(radii, cap, steps);
+  const opened = steps >= 1 ? 1 : Math.min(1, Math.max(0, fifth));
+  const classic = [radii.r1, radii.r2, radii.r3, radii.r4, radii.r5, radii.r5, radii.r5, radii.r5];
+  const stack = fitted.map((rad, index) => classic[index] + (rad - classic[index]) * opened);
+  const capInk = Math.max(stack[0] + 8, cap * 0.98);
+  const next = steps >= 1 ? stack[5] : capInk;
+  const bump = Math.min(stack[4] * 0.16, Math.max(0, next - stack[4]) * 0.82);
+  const outerInk = Math.max(stack[4] + bump, stack[Math.min(7, 4 + Math.max(0, Math.floor(steps)))], radii.r5);
+  const keep = (slot: number) => {
+    for (const morph of picture.morphs) {
+      if (morph.slot === slot) return 1 - Math.min(1, Math.max(0, morph.amount));
+    }
+    return 1;
+  };
+  const hole = Math.max(0, stack[0] * 0.72);
+  ctx.save();
+  paint(stack[0], (0.2 + bright * 0.8) * keep(0), bright, edge, halo, true);
+  if (followIn > 0.02) {
+    paint(
+      stack[1],
+      followIn * (0.28 + follow.white * 0.72) * keep(1),
+      follow.white,
+      follow.teeth,
+      follow.glow,
+      true,
+    );
+  }
   const later = (amount: number, rad: number, sign: number) => {
     if (amount <= 0.02) return;
-    const shown = Math.min(1, amount);
+    const arrived = Math.min(1, amount);
     ctx.save();
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
-    bloom(rad, Math.min(maxBloom, 18 + flare * 24), shown * Math.min(0.42, 0.12 + flare * 0.06));
+    bloom(rad, Math.min(maxBloom, 18 + flare * 24), arrived * Math.min(0.42, 0.12 + flare * 0.06));
     ctx.strokeStyle = "rgb(255, 255, 255)";
     ctx.shadowBlur = 0;
-    ctx.globalAlpha = presence * shown * Math.min(0.8, 0.22 + flare * 0.1);
+    ctx.globalAlpha = presence * arrived * Math.min(0.8, 0.22 + flare * 0.1);
     ctx.lineWidth = 1.15;
     ctx.beginPath();
     ctx.arc(cx, cy, rad, 0, Math.PI * 2);
     ctx.stroke();
+    if (sign > 0) ripple(rad, arrived, "sine2");
     const arc = sign * spin * 0.42;
-    ctx.globalAlpha = presence * shown * Math.min(1, 0.5 + flare * 0.1);
+    ctx.globalAlpha = presence * arrived * Math.min(1, 0.5 + flare * 0.1);
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(cx, cy, rad, arc - 0.5, arc + 0.5);
@@ -2860,8 +3627,8 @@ function drawMomentumRings(
     ctx.restore();
   };
   if (third > 0.02) {
-    const ring3 = radii.r3;
-    const arrive = Math.min(1, third);
+    const ring3 = stack[2];
+    const arrive = Math.min(1, third) * keep(2);
     ctx.save();
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
@@ -2873,6 +3640,7 @@ function drawMomentumRings(
     ctx.beginPath();
     ctx.arc(cx, cy, ring3, 0, Math.PI * 2);
     ctx.stroke();
+    ripple(ring3, arrive, "sine");
     const sweep = -spin * 0.42;
     ctx.shadowBlur = 0;
     ctx.globalAlpha = presence * arrive * Math.min(1, 0.55 + flare * 0.1);
@@ -2883,8 +3651,52 @@ function drawMomentumRings(
     ctx.stroke();
     ctx.restore();
   }
-  later(fourth, radii.r4, 1);
-  later(fifth, radii.r5, -1);
+  later(fourth * keep(3), stack[3], 1);
+  later(fifth * keep(4), stack[4], -1);
+  if (fifth > 0.02 && picture.koch.on) {
+    const scaled = steps > 0 && steps < 1 ? steps * KOCH_LEVELS : 0;
+    const fade = picture.koch.levels <= 1 || steps >= 1 ? 1 : scaled - Math.floor(scaled);
+    paintKoch(ctx, cx, cy, stack[4], bump, picture.koch.levels, fade, spin, presence * fifth * keep(4));
+  }
+  const motif = Math.min(0.9, 0.55 + flare * 0.1) * presence * Math.min(1, Math.max(fifth, steps >= 1 ? 1 : 0));
+  if (steps >= 1) {
+    paintApollo(ctx, cx, cy, stack[5], capInk, steps, spin, motif * keep(5));
+  }
+  if (steps >= 2) {
+    paintTorus(ctx, cx, cy, stack[6], capInk, spin, motif * keep(6));
+  }
+  if (steps >= 3) {
+    paintSpiro(ctx, cx, cy, stack[7], picture.spiro.loops, spin * 0.65, motif * keep(7));
+  }
+  ctx.save();
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.strokeStyle = "rgb(255, 255, 255)";
+  ctx.shadowBlur = 0;
+  ctx.lineWidth = 1.35;
+  for (const morph of picture.morphs) {
+    if (morph.amount <= 0.02 || morph.slot >= stack.length) continue;
+    const rad = stack[morph.slot];
+    ctx.globalAlpha = presence * Math.min(1, morph.amount) * Math.min(0.95, 0.62 + flare * 0.1);
+    strokeMorph(ctx, cx, cy, rad, morph.kind, morph.shape, morph.seed, morph.slot, spin);
+    if (morph.kind === "reuleaux" && morph.amount > 0.4) {
+      ctx.globalAlpha = presence * ((morph.amount - 0.4) / 0.6) * 0.45;
+      strokeMorph(ctx, cx, cy, rad * 1.16, morph.kind, morph.shape, morph.seed, morph.slot, spin);
+    }
+  }
+  ctx.restore();
+  ctx.restore();
+  if (layer && ringLayer) {
+    const glowReach = maxBloom * glowSpread;
+    const feather = glowSpread > 1
+      ? Math.min(220, Math.max(140, glowReach * 0.45))
+      : Math.min(56, Math.max(30, (outerInk + glowReach) * 0.1), (outerInk + glowReach) * 0.4);
+    softenRingBounds(layer, cx, cy, outerInk + glowReach, hole, stack[0], feather);
+    host.save();
+    host.setTransform(1, 0, 0, 1, 0, 0);
+    host.drawImage(ringLayer, 0, 0);
+    host.restore();
+  }
 }
 
 function strokeSolid(
@@ -2893,8 +3705,9 @@ function strokeSolid(
   scale: number,
   alpha: number,
   still: boolean,
+  mesh?: Wireframe,
 ): void {
-  const model = WIREFRAMES[solid.kind];
+  const model = mesh ?? WIREFRAMES[solid.kind];
   if (!model || alpha < 0.008) return;
   const angle = still ? solid.spin : solid.spin + solid.age * (0.45 + solid.charge * 0.85);
   ctx.save();
@@ -2955,6 +3768,70 @@ function drawSolids(
   solids = keep;
 }
 
+/** One icosahedron from 120 steady answers, one dodecahedron from 180. Both leave when momentum falls back under the gate. */
+function drawPlatonic(
+  ctx: CanvasRenderingContext2D,
+  presence: number,
+  earned: number,
+  width: number,
+  height: number,
+  dt: number,
+  still: boolean,
+): void {
+  if (platonic.length === 0) {
+    platonic = [
+      { mesh: ICOSAHEDRON, gate: 120, x: width * 0.22, y: height * 0.3, vx: 16, vy: 11, size: 76, spin: 0.6, tilt: 0.7 },
+      { mesh: DODECAHEDRON, gate: 180, x: width * 0.78, y: height * 0.68, vx: -14, vy: -9, size: 82, spin: 1.4, tilt: 0.85 },
+    ];
+  }
+  const boxes = blockedBoxes(width, height);
+  for (const guest of platonic) {
+    if (!still) {
+      guest.x += guest.vx * dt;
+      guest.y += guest.vy * dt;
+      guest.spin += dt * 0.4;
+    }
+    const reach = shapeReach(guest.size);
+    if (guest.x < reach) {
+      guest.x = reach;
+      guest.vx = Math.abs(guest.vx);
+    }
+    if (guest.x > width - reach) {
+      guest.x = width - reach;
+      guest.vx = -Math.abs(guest.vx);
+    }
+    if (guest.y < reach) {
+      guest.y = reach;
+      guest.vy = Math.abs(guest.vy);
+    }
+    if (guest.y > height - reach) {
+      guest.y = height - reach;
+      guest.vy = -Math.abs(guest.vy);
+    }
+    const carrier: Solid = {
+      kind: 0,
+      x: guest.x,
+      y: guest.y,
+      vx: guest.vx,
+      vy: guest.vy,
+      size: guest.size,
+      age: 0,
+      span: 1,
+      spin: guest.spin,
+      tilt: guest.tilt,
+      charge: 0.45,
+      evolved: false,
+    };
+    shoveOffAll(carrier, reach, boxes);
+    guest.x = carrier.x;
+    guest.y = carrier.y;
+    guest.vx = carrier.vx;
+    guest.vy = carrier.vy;
+    if (earned < guest.gate * momentumScale) continue;
+    strokeSolid(ctx, carrier, 1, presence * 0.9, still, guest.mesh);
+  }
+}
+
 function drawEmbers(ctx: CanvasRenderingContext2D, dt: number, still: boolean): void {
   const keep: Ember[] = [];
   for (const ember of embers) {
@@ -2983,6 +3860,48 @@ function drawEmbers(ctx: CanvasRenderingContext2D, dt: number, still: boolean): 
   embers = keep;
 }
 
+/** Clear the top corners that hold the score and the sound label, then fade inward. */
+function fadeHudInk(ctx: CanvasRenderingContext2D, width: number): void {
+  const fade = 40;
+  const specs: { node: Element | null; side: "left" | "right" }[] = [
+    { node: document.querySelector(".status"), side: "left" },
+    { node: document.querySelector("#mute"), side: "right" },
+  ];
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.shadowBlur = 0;
+  ctx.globalCompositeOperation = "destination-out";
+  for (const spec of specs) {
+    const node = spec.node;
+    if (!(node instanceof HTMLElement)) continue;
+    if (Number.parseFloat(getComputedStyle(node).opacity) < 0.08) continue;
+    const rect = node.getBoundingClientRect();
+    if (rect.width < 4 || rect.height < 4) continue;
+    const pad = 16;
+    const coreBottom = rect.bottom + pad;
+    const coreLeft = spec.side === "left" ? 0 : Math.max(0, rect.left - pad);
+    const coreRight = spec.side === "left" ? rect.right + pad : width;
+    ctx.fillStyle = "rgba(0, 0, 0, 1)";
+    ctx.fillRect(coreLeft, 0, Math.max(0, coreRight - coreLeft), coreBottom);
+    const side = spec.side === "left"
+      ? ctx.createLinearGradient(coreRight, 0, coreRight + fade, 0)
+      : ctx.createLinearGradient(coreLeft, 0, coreLeft - fade, 0);
+    side.addColorStop(0, "rgba(0, 0, 0, 1)");
+    side.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = side;
+    const sideLeft = spec.side === "left" ? coreRight : coreLeft - fade;
+    ctx.fillRect(sideLeft, 0, fade, coreBottom);
+    const down = ctx.createLinearGradient(0, coreBottom, 0, coreBottom + fade);
+    down.addColorStop(0, "rgba(0, 0, 0, 1)");
+    down.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = down;
+    const downLeft = spec.side === "left" ? 0 : Math.max(0, coreLeft - fade);
+    const downRight = spec.side === "left" ? coreRight + fade : width;
+    ctx.fillRect(downLeft, coreBottom, Math.max(0, downRight - downLeft), fade);
+  }
+  ctx.restore();
+}
+
 function paintAmbient(now: number): void {
   const canvas = ambientCanvas;
   if (!canvas) return;
@@ -3005,14 +3924,22 @@ function paintAmbient(now: number): void {
   ambientStamp = now;
   const elapsed = ambientSince === 0 ? 0 : (now - ambientSince) / 1000;
   const presence = appearAmount(elapsed);
-  if (!still) {
-    const seen = presence >= 0.08;
-    if (ambientSteady <= 0) stageAnchor = seen ? 0 : -1;
-    else if (seen && stageAnchor < 0) stageAnchor = ambientSteady;
-    const earned = stageAnchor < 0 ? 0 : Math.max(0, ambientSteady - stageAnchor);
+  const seen = presence >= 0.08;
+  if (ambientSteady <= 0) stageAnchor = seen ? 0 : -1;
+  else if (seen && stageAnchor < 0) stageAnchor = steadyPinned ? 0 : ambientSteady;
+  const earned = stageAnchor < 0 ? 0 : Math.max(0, ambientSteady - stageAnchor);
+  if (steadyPinned || still) shown = earned;
+  else {
     const rising = earned > shown;
     shown += (earned - shown) * (1 - Math.exp(-dt / (rising ? 0.85 : 3.2)));
-    const stage = ringStage(shown);
+  }
+  const stage = ringStage(shown);
+  if (steadyPinned || still) {
+    surge = stage.surge ? 1 : 0;
+    thirdIn = stage.third ? 1 : 0;
+    fourthIn = stage.fourth ? 1 : 0;
+    fifthIn = stage.fifth ? 1 : 0;
+  } else {
     surge = stepSurge(surge, stage.surge, dt);
     const ringsGlowing = stage.third && presence > 0.65 && surge > 0.2;
     const stepped = stepThird(thirdIn, glowHold, ringsGlowing, dt);
@@ -3026,6 +3953,9 @@ function paintAmbient(now: number): void {
     const fifthStep = stepThird(fifthIn, fifthHold, fifthReady, dt);
     fifthIn = fifthStep.third;
     fifthHold = fifthStep.hold;
+  }
+  if (!still) {
+    // Same clock in normal play and in the steady preview. Reduced motion leaves it frozen.
     ringSpin += dt * (0.06 + stage.white * 0.12 + stage.teeth * 0.4 + stage.glow * 0.9 + Math.min(surge, 3) * 0.8);
     gyroRoll += dt * (0.22 + stage.white * 1.35 + stage.glow * 2.4 + Math.min(surge, 3) * 1.4);
     gyroWobble += dt * (0.18 + stage.white * 0.9 + stage.glow * 1.5);
@@ -3110,6 +4040,8 @@ function paintAmbient(now: number): void {
       fifthIn,
       sideBound,
       layout.halo,
+      shown,
+      layout.reach,
     );
     paintGyro(ctx, {
       cx: layout.right.x,
@@ -3129,11 +4061,19 @@ function paintAmbient(now: number): void {
     });
   } else {
     const bound = Math.min(width, height);
-    const radius = bound * (0.2 + stageNow.white * 0.015 + stageNow.glow * 0.012);
+    const cx = width * 0.5;
+    const cy = height * 0.42;
+    // A fifth larger than the old cap, but not past the far corner of the screen.
+    const planar = 1.2;
+    const viewport = Math.hypot(cx, Math.max(cy, height - cy));
+    const ringBound = Math.min(bound * planar, viewport / 0.4);
+    const scale = ringBound / Math.max(bound, 1);
+    const radius = bound * (0.2 + stageNow.white * 0.015 + stageNow.glow * 0.012) * scale;
+    const edgeRoom = Math.min(Math.min(width * 0.46, height * 0.9) * planar, viewport);
     drawMomentumRings(
       ctx,
-      width * 0.5,
-      height * 0.42,
+      cx,
+      cy,
       radius,
       presence,
       stageNow.white,
@@ -3145,11 +4085,16 @@ function paintAmbient(now: number): void {
       thirdIn,
       fourthIn,
       fifthIn,
-      bound,
+      ringBound,
+      130,
+      shown,
+      edgeRoom,
     );
   }
   drawSolids(ctx, presence, Math.max(stageNow.shapes, stageNow.glow * 0.35), still ? 0 : dt, still);
+  drawPlatonic(ctx, presence, earned, width, height, still ? 0 : dt, still);
   drawEmbers(ctx, still ? 0 : dt, still);
+  fadeHudInk(ctx, width);
 }
 
 export function syncAmbient(level: number, driveEnergy = 0, awake = false, driveSteady = 0): void {
@@ -3181,6 +4126,7 @@ export function syncAmbient(level: number, driveEnergy = 0, awake = false, drive
     gyroWobble = 0;
     solidBudget = 0;
     solids = [];
+    platonic = [];
     embers = [];
     ambientSince = 0;
     ambientStamp = 0;

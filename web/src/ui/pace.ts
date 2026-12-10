@@ -50,6 +50,21 @@ let activeLevel = 1;
 let load: PaceLoad | null = null;
 /** Set while the singularity holds the clock. Null means the clock is running. */
 let paceFrozenAt: number | null = null;
+/** Test mode climbs and never retreats. */
+let paceTesting = false;
+/** Steady already lost in the current idle pause. Caps one pause. */
+let decayLost = 0;
+
+/** Idle grace before the rings start backing off, in milliseconds. */
+const IDLE_GRACE_MS = 2000;
+/** Steady answers per second at the instant the grace ends. */
+const DECAY_R0 = 3.8;
+/** How fast that rate tapers, in seconds. */
+const DECAY_TAU = 2.2;
+/** One pause can shed about this many steady answers, then it stops. */
+const DECAY_CAP = DECAY_R0 * DECAY_TAU;
+/** Each correct answer in test mode counts as this many steady steps. */
+const TEST_CLIMB = 4;
 
 export function resetPace(): void {
   stamps = [];
@@ -66,6 +81,23 @@ export function resetPace(): void {
   load = null;
   paceFrozenAt = null;
   paceMomentum = "medium";
+  paceTesting = false;
+  decayLost = 0;
+}
+
+export function setPaceTesting(on: boolean): void {
+  paceTesting = on;
+}
+
+/** Dev preview. In memory only. Does not change how a normal answer is scored. */
+export function seekSteady(value: number): number {
+  const n = Number.isFinite(value) ? value : 0;
+  steady = Math.max(0, Math.min(1_000_000, n));
+  if (steady > 0) {
+    bloom = true;
+    awake = true;
+  }
+  return steady;
 }
 
 export function setPaceMomentum(level: PaceMomentum): void {
@@ -189,7 +221,7 @@ function snapshot(): PaceSnapshot {
 }
 
 /** Ring gates, in steady answers on medium. Easy and hard scale them. */
-const STAGE_MARKS = [7, 9, 16, 26, 34, 42, 84, 126];
+const STAGE_MARKS = [14, 24, 34, 40, 42, 84, 126];
 
 function momentumScale(): number {
   if (paceMomentum === "easy") return 0.7;
@@ -243,6 +275,11 @@ function retreatSteady(steps: number): void {
  * and a still longer one steps once more.
  */
 function noteSteady(gap: number): void {
+  if (paceTesting) {
+    steady += TEST_CLIMB;
+    paceGap = paceGap === 0 ? gap : paceGap * 0.65 + gap * 0.35;
+    return;
+  }
   if (paceGap === 0) {
     const scored = paceTempo(gap, load ?? loadFromLevel(activeLevel));
     if (scored < 0.16) {
@@ -309,12 +346,17 @@ export function noteAnswer(correct: boolean, level: number, now: number): PaceSn
       if (ringsUp) noteSteady(now - prev);
     }
     if (!awake && quickRun(window.quickMs) >= 3) awake = true;
+    decayLost = 0;
   } else {
     const easy = paceMomentum === "easy";
     energy = clamp(energy - (easy ? 0.14 : 0.22));
     tempoTarget = clamp(tempoTarget - (easy ? 0.22 : 0.35));
-    steady = easy ? Math.max(0, steady - 3) : 0;
-    if (steady === 0) paceGap = 0;
+    if (!paceTesting) {
+      if (easy) steady = Math.max(0, steady - 3);
+      else retreatSteady(1);
+      if (steady === 0) paceGap = 0;
+    }
+    decayLost = 0;
     if (stamps.length > 0) stamps.pop();
   }
   easeTempo(dt);
@@ -337,7 +379,28 @@ export function tickPace(now: number): PaceSnapshot {
   if (last !== undefined && now - last > Math.max(6000, window.fastMs * 3)) {
     energy = clamp(energy - dt * 0.07);
   }
+  if (last !== undefined) decaySteady(now - last, dt);
   return snapshot();
+}
+
+/**
+ * After two quiet seconds, steady falls quickly and then the rate dies away.
+ * One pause sheds at most DECAY_CAP answers, so a long sit cannot rewind
+ * the run back to the first ring.
+ */
+function decaySteady(idleMs: number, dt: number): void {
+  if (paceTesting || dt <= 0 || steady <= 0) return;
+  if (idleMs <= IDLE_GRACE_MS) {
+    decayLost = 0;
+    return;
+  }
+  const seconds = (idleMs - IDLE_GRACE_MS) / 1000;
+  const rate = DECAY_R0 * Math.exp(-seconds / DECAY_TAU);
+  const applied = Math.min(rate * dt, Math.max(0, DECAY_CAP - decayLost));
+  if (applied <= 0) return;
+  decayLost += applied;
+  steady = Math.max(0, steady - applied);
+  if (steady === 0) paceGap = 0;
 }
 
 export function paceNow(): PaceSnapshot {
