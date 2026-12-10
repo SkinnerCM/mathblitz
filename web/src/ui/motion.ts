@@ -235,6 +235,22 @@ export interface SideRingLayout {
  * Two small clusters, one on each side. The middle lane stays empty
  * so the problem and the answer sit in clear space.
  */
+/** Center of the open playfield. A phone keypad covers the bottom, so the ring sits above it. */
+function dockedCenterY(height: number): number | null {
+  if (typeof document === "undefined") return null;
+  const raw = getComputedStyle(document.documentElement).getPropertyValue("--keypad-h");
+  const dock = Number.parseFloat(raw);
+  if (!Number.isFinite(dock) || dock <= 0) return null;
+  return Math.max(height * 0.2, (height - dock) * 0.5);
+}
+
+/** Beam height for the pre-algebra scale. The pans hang well below the beam, so the beam sits in the top third, above the answer. */
+function balanceCenterY(height: number): number {
+  const docked = dockedCenterY(height);
+  if (docked === null) return height * 0.3;
+  return Math.max(height * 0.14, docked * 0.58);
+}
+
 export function sideRingLayout(width: number, height: number): SideRingLayout {
   const w = Math.max(1, width);
   const h = Math.max(1, height);
@@ -343,6 +359,47 @@ function prefersStill(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+function phoneCanvas(): boolean {
+  return window.matchMedia("(pointer: coarse)").matches && !window.matchMedia("(any-pointer: fine)").matches;
+}
+
+/** A 3x phone bitmap is about nine times the desktop frame, so the drawings miss their frames. */
+function bitmapRatio(): number {
+  const native = window.devicePixelRatio || 1;
+  return phoneCanvas() ? 1 : Math.min(native, 3);
+}
+
+const quietShadows = new WeakSet<CanvasRenderingContext2D>();
+
+function mutePhoneShadows(ctx: CanvasRenderingContext2D): void {
+  if (!phoneCanvas() || quietShadows.has(ctx)) return;
+  quietShadows.add(ctx);
+  try {
+    Object.defineProperty(ctx, "shadowBlur", {
+      configurable: true,
+      get: () => 0,
+      set: () => {},
+    });
+  } catch {
+    quietShadows.delete(ctx);
+  }
+}
+
+function prepareBitmap(canvas: HTMLCanvasElement, width: number, height: number): CanvasRenderingContext2D | null {
+  const ratio = bitmapRatio();
+  const bitmapW = Math.floor(Math.max(1, width) * ratio);
+  const bitmapH = Math.floor(Math.max(1, height) * ratio);
+  if (canvas.width !== bitmapW || canvas.height !== bitmapH) {
+    canvas.width = bitmapW;
+    canvas.height = bitmapH;
+  }
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  mutePhoneShadows(ctx);
+  return ctx;
+}
+
 /** True once the one-shot intro has reached its final frame. */
 function settled(time: number): boolean {
   return time >= SETTLE - 0.0001;
@@ -375,20 +432,9 @@ function live(
     const rect = canvas.getBoundingClientRect();
     const width = Math.max(1, rect.width);
     const height = Math.max(1, rect.height);
-    const ratio = Math.min(window.devicePixelRatio || 1, 3);
-    const bitmapW = Math.floor(width * ratio);
-    const bitmapH = Math.floor(height * ratio);
-    if (canvas.width !== bitmapW || canvas.height !== bitmapH) {
-      canvas.width = bitmapW;
-      canvas.height = bitmapH;
-    }
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      painting = false;
-      return;
-    }
     try {
-      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      const ctx = prepareBitmap(canvas, width, height);
+      if (!ctx) return;
       ctx.clearRect(0, 0, width, height);
       draw(ctx, width, height, time);
     } finally {
@@ -1798,7 +1844,8 @@ export function mountBreakout(host: HTMLElement, tier: { level: number; title: s
       return;
     }
     const settle = prefersStill() ? 1 : Math.min(1, (time - 0.9) / 0.4);
-    const glow = ctx.createRadialGradient(width / 2, height * 0.42, 10, width / 2, height * 0.42, Math.max(width, height) * 0.5);
+    const glowY = dockedCenterY(height) ?? height * 0.42;
+    const glow = ctx.createRadialGradient(width / 2, glowY, 10, width / 2, glowY, Math.max(width, height) * 0.5);
     glow.addColorStop(0, hexAlpha(accent, 0.4 * settle));
     glow.addColorStop(1, "rgba(0, 0, 0, 0)");
     ctx.fillStyle = glow;
@@ -1873,7 +1920,7 @@ function drawBalance(
   spec: Extract<VisualSpec, { kind: "balance" }>,
 ): void {
   const cx = width / 2;
-  const cy = height * 0.5;
+  const cy = balanceCenterY(height);
   const beam = Math.min(width * 0.34, 560);
   const still = prefersStill();
   const frozen = still || settled(time);
@@ -1918,9 +1965,14 @@ function drawBalance(
     ctx.moveTo(at.x, at.y);
     ctx.lineTo(x, y - 10);
     ctx.stroke();
-    const fontSize = Math.max(36, Math.min(56, width * 0.04));
+    const room = Math.max(56, 2 * Math.min(at.x - 10, width - at.x - 10));
+    let fontSize = Math.min(56, Math.max(width >= 700 ? 36 : 17, width * 0.04));
     ctx.font = `600 ${Math.round(fontSize)}px ${SANS}`;
-    const wide = Math.max(128, Math.min(width * 0.26, ctx.measureText(text).width + 56));
+    while (fontSize > 15 && ctx.measureText(text).width > room) {
+      fontSize -= 1;
+      ctx.font = `600 ${Math.round(fontSize)}px ${SANS}`;
+    }
+    const wide = Math.max(Math.min(96, room), Math.min(room, width * 0.26, ctx.measureText(text).width + 40));
     ctx.beginPath();
     ctx.moveTo(x - wide / 2, y);
     ctx.quadraticCurveTo(x, y + 28, x + wide / 2, y);
@@ -2524,7 +2576,7 @@ function makeMote(width: number, height: number): Mote {
     x: Math.random() * width,
     y: Math.random() * height,
     r: 1.1 + Math.random() * 1.8,
-    v: 0.12 + Math.random() * 0.35,
+    v: 0.85 + Math.random() * 1.6,
     hue: 30 + Math.random() * 50 + ambientLevel * 18,
   };
 }
@@ -2774,7 +2826,8 @@ function drawMomentumRings(
     const span = outer - inner;
     if (span < 4) return;
     const wash = ctx.createRadialGradient(cx, cy, inner, cx, cy, outer);
-    const steps = 40;
+    // A phone bitmap is 1x. Ten stops still dissolve the halo. Forty was the stall.
+    const steps = phoneCanvas() ? 10 : 40;
     for (let i = 0; i <= steps; i += 1) {
       const t = i / steps;
       const at = inner + span * t;
@@ -2988,16 +3041,8 @@ function paintAmbient(now: number): void {
   if (!canvas) return;
   const width = window.innerWidth;
   const height = window.innerHeight;
-  const ratio = Math.min(window.devicePixelRatio || 1, 3);
-  const bitmapW = Math.floor(width * ratio);
-  const bitmapH = Math.floor(height * ratio);
-  if (canvas.width !== bitmapW || canvas.height !== bitmapH) {
-    canvas.width = bitmapW;
-    canvas.height = bitmapH;
-  }
-  const ctx = canvas.getContext("2d");
+  const ctx = prepareBitmap(canvas, width, height);
   if (!ctx) return;
-  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   ctx.clearRect(0, 0, width, height);
   const still = prefersStill();
   const later = ambientLevel >= 2;
@@ -3091,6 +3136,11 @@ function paintAmbient(now: number): void {
   const stageNow = ringStage(shown);
   if (splitRings(ambientLevel)) {
     const layout = sideRingLayout(width, height);
+    const lifted = dockedCenterY(height);
+    if (lifted !== null) {
+      layout.left.y = lifted;
+      layout.right.y = lifted;
+    }
     const sideBound = layout.reach / 0.4;
     const sideRadius = layout.reach * 0.42;
     drawMomentumRings(
@@ -3133,7 +3183,7 @@ function paintAmbient(now: number): void {
     drawMomentumRings(
       ctx,
       width * 0.5,
-      height * 0.42,
+      dockedCenterY(height) ?? height * 0.42,
       radius,
       presence,
       stageNow.white,

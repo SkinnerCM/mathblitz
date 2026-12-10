@@ -1,10 +1,11 @@
 import { describe, expect, it, beforeEach } from "vitest";
 
-import { fastGapMs, noteAnswer, paceTempo, quickWindowMs, resetPace, setPaceLoad, setPaceMomentum, tickPace } from "../web/src/ui/pace";
+import { fastGapMs, noteAnswer, paceTempo, quickWindowMs, resetPace, setPaceLoad, setPaceMomentum, setPaceTouch, tickPace } from "../web/src/ui/pace";
 
 describe("pace", () => {
   beforeEach(() => {
     resetPace();
+    setPaceTouch(false);
   });
 
   it("gives later topics a longer quick window", () => {
@@ -41,6 +42,19 @@ describe("pace", () => {
     const woke = noteAnswer(true, 1, 2000);
     expect(woke.awake).toBe(true);
     expect(woke.energy).toBeGreaterThan(0.2);
+  });
+
+  it("counts a phone-paced answer once touch pace is on", () => {
+    noteAnswer(true, 1, 0);
+    noteAnswer(true, 1, 12000);
+    expect(noteAnswer(true, 1, 24000).steady).toBe(0);
+    resetPace();
+    setPaceTouch(true);
+    noteAnswer(true, 1, 0);
+    noteAnswer(true, 1, 12000);
+    const phone = noteAnswer(true, 1, 24000);
+    expect(phone.bloom).toBe(true);
+    expect(phone.steady).toBe(1);
   });
 
   it("does not wake on slow answers", () => {

@@ -2,16 +2,45 @@ import type { ChoiceOption, ChoiceSpec, Problem } from "./types";
 
 export type Grade = "correct" | "incorrect" | "invalid";
 
-/** Lowercase, strip spaces and parentheses, map √, π, and unicode minus. */
-export function normalize(raw: string): string {
+/** Lowercase, strip spaces, map √, π, and unicode minus. Parentheses stay. */
+function foldSymbols(raw: string): string {
   return raw
     .trim()
     .toLowerCase()
     .replace(/\u2212/g, "-")
     .replace(/√/g, "sqrt")
     .replace(/π/g, "pi")
-    .replace(/\s+/g, "")
-    .replace(/[()]/g, "");
+    .replace(/\s+/g, "");
+}
+
+/**
+ * Drop parentheses that only wrap a factor, such as sqrt(3) or (2).
+ * Keep parentheses that group an operation, so sqrt(3/2) stays distinct from sqrt(3)/2.
+ */
+function loosenParens(text: string): string {
+  let current = text;
+  let previous = "";
+  while (current !== previous) {
+    previous = current;
+    current = current.replace(/\(([^()]*)\)/g, (whole, inner: string) => {
+      if (inner.length === 0) return whole;
+      if (/[/*+]/.test(inner)) return whole;
+      const body = inner[0] === "+" || inner[0] === "-" ? inner.slice(1) : inner;
+      if (body.includes("+") || body.includes("-")) return whole;
+      return inner;
+    });
+  }
+  return current;
+}
+
+/** Lowercase, strip spaces and parentheses, map √, π, and unicode minus. */
+export function normalize(raw: string): string {
+  return foldSymbols(raw).replace(/[()]/g, "");
+}
+
+/** Accept-list key. Atom parentheses are ignored. Grouping parentheses are not. */
+function acceptKey(raw: string): string {
+  return loosenParens(foldSymbols(raw));
 }
 
 const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
@@ -19,15 +48,47 @@ const FRACTION = /^[+-]?\d+\/[+-]?\d+$/;
 const SYMBOL = /pi|sqrt|root/;
 
 /**
- * `root` and `sqrt` apply to the next value. Multiply and divide run left to
- * right, so `root3/2` is √3 / 2 and `15pi` is 15π.
+ * `root` and `sqrt` apply to the next factor, which may be a parenthesized group.
+ * Multiply and divide run left to right, so `root3/2` is √3 / 2, `root(3/2)` is
+ * √(3/2), and `15pi` is 15π.
  */
 function parseSymbolic(token: string): number | null {
   const text = token.replace(/[×·*]/g, "*");
   let i = 0;
 
+  const parseExpr = (depth: number): number | null => {
+    const value = parseFactor(depth);
+    if (value === null) return null;
+    return parseProduct(value, depth);
+  };
+
+  const parseProduct = (start: number, depth: number): number | null => {
+    let value = start;
+    while (i < text.length) {
+      const op = text[i] ?? "";
+      if (op === ")") break;
+      if (op === "*" || op === "/") {
+        i += 1;
+        const right = parseFactor(depth);
+        if (right === null || (op === "/" && right === 0)) return null;
+        value = op === "/" ? value / right : value * right;
+        continue;
+      }
+      const implicit =
+        /[\d.(]/.test(op) ||
+        text.startsWith("pi", i) ||
+        text.startsWith("root", i) ||
+        text.startsWith("sqrt", i);
+      if (!implicit) break;
+      const right = parseFactor(depth);
+      if (right === null) return null;
+      value *= right;
+    }
+    return Number.isFinite(value) ? value : null;
+  };
+
   const parseFactor = (depth: number): number | null => {
-    if (depth > 8) return null;
+    if (depth > 32) return null;
     if (text[i] === "+") {
       i += 1;
       return parseFactor(depth + 1);
@@ -36,6 +97,13 @@ function parseSymbolic(token: string): number | null {
       i += 1;
       const value = parseFactor(depth + 1);
       return value === null ? null : -value;
+    }
+    if (text[i] === "(") {
+      i += 1;
+      const inner = parseExpr(depth + 1);
+      if (inner === null || text[i] !== ")") return null;
+      i += 1;
+      return inner;
     }
     if (text.startsWith("sqrt", i) || text.startsWith("root", i)) {
       i += 4;
@@ -54,45 +122,31 @@ function parseSymbolic(token: string): number | null {
     return Number.isFinite(value) ? value : null;
   };
 
-  let value = parseFactor(0);
-  if (value === null) return null;
-  while (i < text.length) {
-    const op = text[i] ?? "";
-    if (op === "*" || op === "/") {
-      i += 1;
-      const right = parseFactor(0);
-      if (right === null || (op === "/" && right === 0)) return null;
-      value = op === "/" ? value / right : value * right;
-      continue;
-    }
-    const implicit =
-      /[\d.]/.test(op) || text.startsWith("pi", i) || text.startsWith("root", i) || text.startsWith("sqrt", i);
-    if (!implicit) break;
-    const right = parseFactor(0);
-    if (right === null) return null;
-    value *= right;
-  }
-  if (i !== text.length || !Number.isFinite(value)) return null;
+  const value = parseExpr(0);
+  if (value === null || i !== text.length || !Number.isFinite(value)) return null;
   return value;
 }
 
 export function parseNumeric(raw: string): number | null {
-  const token = normalize(raw);
-  if (FRACTION.test(token)) {
-    const [numText, denText] = token.split("/");
-    const numerator = Number(numText);
-    const denominator = Number(denText);
-    if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || denominator === 0) {
-      return null;
+  const folded = foldSymbols(raw);
+  if (!folded) return null;
+  if (!/[()]/.test(folded) && !SYMBOL.test(folded)) {
+    if (FRACTION.test(folded)) {
+      const [numText, denText] = folded.split("/");
+      const numerator = Number(numText);
+      const denominator = Number(denText);
+      if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || denominator === 0) {
+        return null;
+      }
+      return numerator / denominator;
     }
-    return numerator / denominator;
+    if (NUMBER.test(folded)) {
+      const value = Number(folded);
+      return Number.isFinite(value) ? value : null;
+    }
+    return null;
   }
-  if (NUMBER.test(token)) {
-    const value = Number(token);
-    return Number.isFinite(value) ? value : null;
-  }
-  if (!SYMBOL.test(token)) return null;
-  return parseSymbolic(token);
+  return parseSymbolic(folded);
 }
 
 function splitParts(raw: string, count: number): string[] {
@@ -153,8 +207,8 @@ export function gradeAnswer(problem: Problem, raw: string): Grade {
   const trimmed = raw.trim();
   if (!trimmed) return "invalid";
   if (problem.choice) return gradeChoice(problem.choice, trimmed);
-  const key = normalize(trimmed);
-  if (problem.accept?.some((form) => normalize(form) === key)) return "correct";
+  const key = acceptKey(trimmed);
+  if (problem.accept?.some((form) => acceptKey(form) === key)) return "correct";
 
   const expected = Array.isArray(problem.answer) ? problem.answer : [problem.answer];
   const parts = splitParts(trimmed, expected.length);

@@ -36,6 +36,12 @@ export interface PaceWindow {
 export type PaceMomentum = "easy" | "medium" | "hard";
 
 let paceMomentum: PaceMomentum = "medium";
+/**
+ * Phone taps take longer than a keyboard answer. Stretch every window by this
+ * much while touch input is on, so a normal solve still brightens the rings.
+ */
+const TOUCH_PACE_SCALE = 2.6;
+let paceTouch = false;
 let stamps: number[] = [];
 let energy = 0;
 let awake = false;
@@ -70,6 +76,11 @@ export function resetPace(): void {
 
 export function setPaceMomentum(level: PaceMomentum): void {
   paceMomentum = level;
+}
+
+/** Widen the fluent window while the on-screen keypad is the input. */
+export function setPaceTouch(on: boolean): void {
+  paceTouch = on;
 }
 
 /**
@@ -169,8 +180,18 @@ function loadFromLevel(level: number): PaceLoad {
   return { tierId: tier.id };
 }
 
+function scaleWindow(window: PaceWindow): PaceWindow {
+  if (!paceTouch) return window;
+  return {
+    fastMs: window.fastMs * TOUCH_PACE_SCALE,
+    slowMs: window.slowMs * TOUCH_PACE_SCALE,
+    quickMs: window.quickMs * TOUCH_PACE_SCALE,
+    idleMs: window.idleMs * TOUCH_PACE_SCALE,
+  };
+}
+
 function currentWindow(level = activeLevel): PaceWindow {
-  return paceWindow(load ?? loadFromLevel(level));
+  return scaleWindow(paceWindow(load ?? loadFromLevel(level)));
 }
 
 /** Later topics, and harder arithmetic, get more time before an answer counts as slow. */
@@ -275,7 +296,7 @@ function easeTempo(dt: number): void {
 
 /** Map one gap onto a musical tempo for this problem. Fluent is 1. A long stall is 0. */
 export function paceTempo(gap: number, next: PaceLoad): number {
-  const window = paceWindow(next);
+  const window = scaleWindow(paceWindow(next));
   return clamp(1 - (gap - window.fastMs) / (window.slowMs - window.fastMs));
 }
 
