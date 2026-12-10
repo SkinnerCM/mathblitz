@@ -45,6 +45,8 @@ describe("tier generators", () => {
       "arithmetic", "roots", "pre-algebra", "algebra-1", "algebra-2",
       "geometry", "trigonometry", "precalculus", "calculus", "linear-algebra",
       "multivariable", "vector-calculus", "differential-equations", "probability",
+      "intermediate-linear-algebra", "convex-optimization", "statistics", "tensors",
+      "matrix-calculus", "point-set-topology", "abstract-algebra-groups",
     ]);
     const scores = TIERS.map((tier) => tier.minScore);
     expect(scores[0]).toBe(0);
@@ -114,7 +116,9 @@ describe("tier generators", () => {
   });
 
   it("adds visual specs to the richer geometry-through-linear-algebra tiers", () => {
-    for (const tier of TIERS.slice(5)) {
+    // The appended curriculum tiers intentionally present complete TeX questions
+    // without decorative visual scenes; keep this legacy assertion on levels 6-14.
+    for (const tier of TIERS.slice(5, 14)) {
       expect(makeProblem(tier.id, mulberry32(tier.minScore)).visual).toBeDefined();
     }
   });

@@ -149,6 +149,95 @@ export function gradeChoice(choice: ChoiceSpec, raw: string): Grade {
   return choiceKeys(matched).includes(normalize(choice.correct)) ? "correct" : "incorrect";
 }
 
+const DIRECTION_TOLERANCE = 1e-6;
+
+function firstNonzero(values: readonly number[]): number | null {
+  for (const value of values) {
+    if (Math.abs(value) > 1e-12) return value;
+  }
+  return null;
+}
+
+/** [-1, 2] and [1, -2] name the same line. The zero vector does not. */
+function sameDirection(got: readonly number[], want: readonly number[]): boolean {
+  if (got.length !== want.length || got.length === 0) return false;
+  const gotScale = firstNonzero(got);
+  const wantScale = firstNonzero(want);
+  if (gotScale === null || wantScale === null) return false;
+  return got.every((value, index) => Math.abs(value / gotScale - (want[index] ?? Number.NaN) / wantScale) <= DIRECTION_TOLERANCE);
+}
+
+function rankOf(vectors: readonly (readonly number[])[]): number {
+  if (vectors.length === 0) return 0;
+  const width = vectors[0]?.length ?? 0;
+  const rows = vectors.map((vector) => vector.slice());
+  let rank = 0;
+  let col = 0;
+  for (let row = 0; row < rows.length && col < width; ) {
+    let pivot = row;
+    let best = Math.abs(rows[row]?.[col] ?? 0);
+    for (let probe = row + 1; probe < rows.length; probe += 1) {
+      const mag = Math.abs(rows[probe]?.[col] ?? 0);
+      if (mag > best) {
+        best = mag;
+        pivot = probe;
+      }
+    }
+    if (best <= 1e-8) {
+      col += 1;
+      continue;
+    }
+    if (pivot !== row) {
+      const swap = rows[row] ?? [];
+      rows[row] = rows[pivot] ?? [];
+      rows[pivot] = swap;
+    }
+    const scale = rows[row]?.[col] ?? 1;
+    for (let index = col; index < width; index += 1) {
+      const current = rows[row];
+      if (current) current[index] = (current[index] ?? 0) / scale;
+    }
+    for (let other = 0; other < rows.length; other += 1) {
+      if (other === row) continue;
+      const factor = rows[other]?.[col] ?? 0;
+      if (Math.abs(factor) <= 1e-12) continue;
+      for (let index = col; index < width; index += 1) {
+        const target = rows[other];
+        const source = rows[row];
+        if (target && source) target[index] = (target[index] ?? 0) - factor * (source[index] ?? 0);
+      }
+    }
+    rank += 1;
+    row += 1;
+    col += 1;
+  }
+  return rank;
+}
+
+/** Independent given vectors whose span is the reference span. Order does not matter. */
+function sameSpan(reference: readonly (readonly number[])[], given: readonly (readonly number[])[]): boolean {
+  if (given.length !== reference.length || reference.length === 0) return false;
+  const width = reference[0]?.length ?? 0;
+  if (width === 0) return false;
+  if (reference.some((vector) => vector.length !== width) || given.some((vector) => vector.length !== width)) return false;
+  if (rankOf(reference) !== reference.length || rankOf(given) !== reference.length) return false;
+  return rankOf([...reference, ...given]) === reference.length;
+}
+
+function chunks(values: readonly number[], width: number): number[][] | null {
+  if (width <= 0 || values.length % width !== 0) return null;
+  const vectors: number[][] = [];
+  for (let index = 0; index < values.length; index += width) vectors.push(values.slice(index, index + width));
+  return vectors;
+}
+
+function columnsOf(rows: readonly (readonly number[])[]): number[][] {
+  const width = rows[0]?.length ?? 0;
+  const columns: number[][] = [];
+  for (let col = 0; col < width; col += 1) columns.push(rows.map((row) => row[col] ?? 0));
+  return columns;
+}
+
 export function gradeAnswer(problem: Problem, raw: string): Grade {
   const trimmed = raw.trim();
   if (!trimmed) return "invalid";
@@ -164,8 +253,16 @@ export function gradeAnswer(problem: Problem, raw: string): Grade {
   const numbers = parsed as number[];
   if (numbers.length !== expected.length) return "incorrect";
 
-  const expectsIntegers = problem.tolerance <= 0 && expected.every((value) => Number.isInteger(value));
+  const expectsIntegers = !problem.upTo && problem.tolerance <= 0 && expected.every((value) => Number.isInteger(value));
   if (expectsIntegers && numbers.some((value) => !Number.isInteger(value))) return "invalid";
+
+  if (problem.upTo === "nonzero-scale") return sameDirection(numbers, expected) ? "correct" : "incorrect";
+  if (problem.upTo === "same-span") {
+    const got = chunks(numbers, problem.spanOf ?? 0);
+    const want = chunks(expected, problem.spanOf ?? 0);
+    if (!got || !want) return "incorrect";
+    return sameSpan(want, got) ? "correct" : "incorrect";
+  }
 
   const ok = numbers.every((value, index) =>
     closeEnough(value, expected[index] ?? Number.NaN, problem.tolerance, usesSymbol(parts[index] ?? "")),
@@ -196,12 +293,20 @@ export function gradeMatrix(
   expected: readonly (readonly number[])[],
   shape: MatrixShape,
   entries: readonly (number | null)[],
+  upTo?: Problem["upTo"],
 ): MatrixGrade {
   if (entries.length === 0 || entries.some((value) => value === null)) return "incomplete";
   const rows = expected.length;
   const cols = expected[0]?.length ?? 0;
   if (rows === 0 || cols === 0 || expected.some((row) => row.length !== cols)) return "wrong";
   if (shape.rows !== rows || shape.cols !== cols || entries.length !== rows * cols) return "wrong";
+  const got = entries as number[];
+  if (upTo === "nonzero-scale") return sameDirection(got, expected.flat()) ? "correct" : "wrong";
+  if (upTo === "same-span") {
+    const filled: number[][] = [];
+    for (let row = 0; row < rows; row += 1) filled.push(got.slice(row * cols, (row + 1) * cols));
+    return sameSpan(columnsOf(expected), columnsOf(filled)) ? "correct" : "wrong";
+  }
   for (let row = 0; row < rows; row += 1) {
     for (let col = 0; col < cols; col += 1) {
       if (entries[row * cols + col] !== expected[row]?.[col]) return "wrong";

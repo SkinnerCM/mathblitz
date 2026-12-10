@@ -147,6 +147,7 @@ function appendMathLine(parent: HTMLElement, line: string): void {
 
 function showFrame(text: string, mode: "welcome" | "prompt" = "prompt"): void {
   form.classList.remove("is-under-stack");
+  clearProseLayout();
   scroll.dataset.mode = mode;
   scroll.replaceChildren();
   const body = text.replace(/^\n+/, "");
@@ -183,16 +184,18 @@ function setPresentation(mode: TierId | "breakout" | null): void {
 
 function presentPrompt(problem: Problem, withHint: boolean): string {
   let text = problem.prompt;
-  if (problem.tierId === "linear-algebra") {
+  if (problem.tierId === "linear-algebra" || problem.visual?.kind === "matrix" || problem.visual?.kind === "vectors") {
     text = text
       .split("\n")
       .filter((line) => !/^\|.*\|$/.test(line.trim()))
-      .join("\n")
-      .replace(/by the vector\s*<[^>\n]+>/g, "by this vector")
-      .replace(/dot product of\s*<[^>\n]+>\s*and\s*<[^>\n]+>/g, "dot product of these vectors")
-      .replace(/Add the vectors\s*<[^>\n]+>\s*and\s*<[^>\n]+>/g, "Add these vectors")
-      .replace(/\n{3,}/g, "\n\n")
-      .trim();
+      .join("\n");
+    if (problem.tierId === "linear-algebra") {
+      text = text
+        .replace(/by the vector\s*<[^>\n]+>/g, "by this vector")
+        .replace(/dot product of\s*<[^>\n]+>\s*and\s*<[^>\n]+>/g, "dot product of these vectors")
+        .replace(/Add the vectors\s*<[^>\n]+>\s*and\s*<[^>\n]+>/g, "Add these vectors");
+    }
+    text = text.replace(/\n{3,}/g, "\n\n").trim();
   }
   const hint = problem.formatHint.trim();
   if (hint) {
@@ -291,6 +294,7 @@ function shownQuestion(problem: Problem): string | null {
 function showTexQuestion(problem: Problem): boolean {
   if (!problem.tex || !document.body.classList.contains("is-centered")) return false;
   if (shownQuestion(problem) === "") return false;
+  clearProseLayout();
   scroll.dataset.mode = "prompt";
   scroll.replaceChildren();
   const block = document.createElement("div");
@@ -311,6 +315,7 @@ function showTexQuestion(problem: Problem): boolean {
 }
 
 function showArithmetic(stack: string): void {
+  clearProseLayout();
   scroll.dataset.mode = "prompt";
   scroll.replaceChildren();
   const log = document.createElement("div");
@@ -331,6 +336,17 @@ function showArithmetic(stack: string): void {
   log.append(figure);
   scroll.append(log);
   form.classList.add("is-under-stack");
+}
+
+function clearProseLayout(): void {
+  delete scroll.dataset.prose;
+  scroll.style.top = "";
+  scroll.style.bottom = "";
+  scroll.style.height = "";
+  scroll.style.maxHeight = "";
+  scroll.style.overflowY = "";
+  scroll.style.justifyContent = "";
+  scroll.style.pointerEvents = "";
 }
 
 function showProblem(problem: Problem, withHint = false): void {
@@ -785,13 +801,14 @@ function submitGrid(): void {
     firstBlank.focus();
     return;
   }
-  const grade = gradeMatrix(expected, shape, entries);
+  const grade = gradeMatrix(expected, shape, entries, current.problem.upTo);
   if (grade === "incomplete") return;
   settleGrade(grade === "correct", current);
 }
 
 function startPlay(ctx: PlayContext, problem?: Problem): void {
-  const next = problem ?? avoidRepeat(() => makeProblem(ctx.tierId, rng, ctx.arithmetic), shownPrompt);
+  const solved = progress.solved?.[ctx.tierId] ?? 0;
+  const next = problem ?? avoidRepeat(() => makeProblem(ctx.tierId, rng, { ...ctx.arithmetic, solved }), shownPrompt);
   if (!problem && ctx.tierId === "arithmetic") arithmeticShown += 1;
   shownPrompt = next.prompt;
   clearGlow();
@@ -800,6 +817,7 @@ function startPlay(ctx: PlayContext, problem?: Problem): void {
   setPresentation(ctx.tierId);
   showProblem(next);
   stage.dataset.tier = ctx.tierId;
+  // A placeholder card would draw an unrelated scene. Matrix and vector figures stay.
   renderVisual(stage, next.visual);
   parkReadout();
   exposeQuestion(next);
