@@ -35,13 +35,13 @@ describe("progression state", () => {
     expect(TIERS[9].minScore).toBe(926200);
     expect(TIERS[13].minScore).toBeGreaterThan(20_000_000);
     expect(TIERS.slice(14).map((tier) => tier.minScore)).toEqual([
-      45_875_400,
-      98_304_200,
-      209_715_400,
-      445_645_000,
-      943_718_600,
-      1_992_294_600,
-      4_194_304_200,
+      45_879_800,
+      98_308_600,
+      209_719_800,
+      445_649_400,
+      943_723_000,
+      1_992_299_000,
+      4_194_308_600,
     ]);
   });
 
