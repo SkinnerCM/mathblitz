@@ -14,13 +14,16 @@ import {
 
 describe("progression state", () => {
   it("doubles the points at each topic and raises the next bar by that many clears", () => {
-    expect(TIERS).toHaveLength(14);
+    expect(TIERS).toHaveLength(21);
     expect(pointsFor(1)).toBe(100);
     expect(pointsFor(2)).toBe(200);
     expect(pointsFor(10)).toBe(51200);
     expect(clearsToAdvance(1)).toBe(6);
     expect(clearsToAdvance(2)).toBe(6);
     expect(clearsToAdvance(3)).toBe(8);
+    expect(clearsToAdvance(14)).toBe(30);
+    expect(clearsToAdvance(19)).toBe(40);
+    expect(clearsToAdvance(20)).toBe(42);
 
     let score = 0;
     for (const tier of TIERS) {
@@ -31,6 +34,15 @@ describe("progression state", () => {
     expect(TIERS[2].minScore).toBe(1800);
     expect(TIERS[9].minScore).toBe(921800);
     expect(TIERS[13].minScore).toBeGreaterThan(20_000_000);
+    expect(TIERS.slice(14).map((tier) => tier.minScore)).toEqual([
+      45_875_400,
+      98_304_200,
+      209_715_400,
+      445_645_000,
+      943_718_600,
+      1_992_294_600,
+      4_194_304_200,
+    ]);
   });
 
   it("starts at arithmetic with no score or solves", () => {
@@ -138,6 +150,6 @@ describe("progression state", () => {
   it("can open every topic for a test session", () => {
     const progress = withFullUnlock(freshProgress());
     expect(unlockedTiers(progress)).toHaveLength(TIERS.length);
-    expect(highestUnlocked(progress).id).toBe("probability");
+    expect(highestUnlocked(progress).id).toBe("abstract-algebra-groups");
   });
 });
