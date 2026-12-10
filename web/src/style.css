@@ -217,6 +217,14 @@ body.is-awake:not(.is-centered) .status {
   display: none;
 }
 
+/* Phones only. A computer, including a touchscreen with a mouse, keeps the full size. */
+@media (pointer: coarse) and (max-width: 900px) {
+  body.touch-input .streak {
+    transform: scale(0.55);
+    transform-origin: top left;
+  }
+}
+
 .streak-count {
   position: relative;
   z-index: 1;

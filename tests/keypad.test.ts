@@ -134,6 +134,8 @@ describe("context-aware keypad keysets", () => {
 
   it("offers the phone keyboard on the menu and the name prompt only", () => {
     expect(idsFor({ phase: "menu" })).toContain("keyboard");
+    expect(idsFor({ phase: "menu" })).not.toContain("reset");
+    expect(idsFor({ phase: "confirm-reset" })).toEqual(["keyboard", "backspace", "enter"]);
     expect(idsFor({ phase: "ask-name" })).toEqual(["keyboard", "backspace", "enter"]);
     expect(idsFor({ phase: "answer", tierId: "arithmetic", arithmeticOp: "add" })).not.toContain("keyboard");
     expect(idsFor({ phase: "ask-level" })).not.toContain("keyboard");
@@ -143,7 +145,8 @@ describe("context-aware keypad keysets", () => {
 
   it("exposes touch actions for menu, feedback, and choice phases", () => {
     const menu = idsFor({ phase: "menu" });
-    expect(menu).toEqual(expect.arrayContaining(["q", "reset"]));
+    expect(menu).toContain("q");
+    expect(menu).not.toContain("reset");
 
     const feedback = idsFor({ phase: "feedback" });
     expect(feedback).toContain("menu");
