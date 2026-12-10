@@ -55,12 +55,12 @@ export function pointsFor(level: number): number {
 
 /**
  * Correct answers required on this topic before the next one may open.
- * Arithmetic asks for six, so the session can wake on the third correct answer
- * and Roots & Exponents waits for three more. After that, each topic asks for two more than the last.
+ * Arithmetic asks for fifty. Roots & Exponents asks for six, and each topic
+ * after that asks for two more than the last.
  */
 export function clearsToAdvance(level: number): number {
   const step = Math.min(TOPIC_BASE.length - 1, Math.max(1, Math.round(level)));
-  if (step === 1) return 6;
+  if (step === 1) return 50;
   return 4 + 2 * (step - 1);
 }
 

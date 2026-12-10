@@ -23,6 +23,11 @@ export function keepSavedProgress(): void {
   persistProgress = false;
 }
 
+/** False for a fresh unsaved run, including test mode. Those scores stay off the board. */
+export function progressIsPersisted(): boolean {
+  return persistProgress;
+}
+
 export function loadProgress(): Progress {
   try {
     if (typeof localStorage === "undefined") return freshProgress();
