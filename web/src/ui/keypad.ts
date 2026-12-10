@@ -1,0 +1,450 @@
+import { HINT_PI, HINT_ROOT } from "../generators/format";
+
+export type PadAction = "backspace" | "enter" | "menu";
+
+export interface PadKey {
+  id: string;
+  label: string;
+  /** Text passed to insertKey. Omitted for enter and menu. */
+  insert?: string;
+  action?: PadAction;
+  /** Spoken name when the visible label is only a letter. */
+  ariaLabel?: string;
+}
+
+export interface KeysetChoice {
+  token: string;
+  label: string;
+  letter?: string;
+}
+
+export interface KeysetInput {
+  phase:
+    | "welcome"
+    | "menu"
+    | "ask-level"
+    | "ask-digits"
+    | "ask-dividend"
+    | "ask-divisor"
+    | "answer"
+    | "feedback"
+    | "secret"
+    | "confirm-reset"
+    | "bye"
+    | string;
+  tierId?: string;
+  formatHint?: string;
+  accept?: readonly string[];
+  choice?: { options: readonly KeysetChoice[] };
+  matrix?: "shape" | "grid";
+  /** Set for an arithmetic drill. Only subtraction gets a minus key. */
+  arithmeticOp?: "add" | "sub" | "mul" | "div";
+  /** Problem figure. Exponent-rule figures use the integer pad. */
+  visualKind?: string;
+}
+
+export interface Caret {
+  value: string;
+  caret: number;
+}
+
+const DIGITS = ["7", "8", "9", "4", "5", "6", "1", "2", "3", "0"] as const;
+
+function key(id: string, label: string, insert: string, ariaLabel?: string): PadKey {
+  return ariaLabel ? { id, label, insert, ariaLabel } : { id, label, insert };
+}
+
+function digits(): PadKey[] {
+  return DIGITS.map((digit) => key(digit, digit, digit));
+}
+
+function backspace(): PadKey {
+  return { id: "backspace", label: "⌫", action: "backspace", ariaLabel: "Backspace" };
+}
+
+function enter(): PadKey {
+  return { id: "enter", label: "enter", action: "enter", ariaLabel: "Enter" };
+}
+
+function menuKey(): PadKey {
+  return { id: "menu", label: "menu", action: "menu", ariaLabel: "Menu" };
+}
+
+function wantsRoot(input: KeysetInput): boolean {
+  if (input.tierId === "arithmetic") return false;
+  if (input.tierId === "trigonometry") return true;
+  if (input.formatHint === HINT_ROOT) return true;
+  return input.accept?.some((form) => /sqrt|√|root/i.test(form)) ?? false;
+}
+
+function wantsPi(input: KeysetInput): boolean {
+  if (input.tierId === "arithmetic") return false;
+  if (input.tierId === "trigonometry") return true;
+  if (input.formatHint === HINT_PI) return true;
+  return input.accept?.some((form) => /pi|π/i.test(form)) ?? false;
+}
+
+function choiceKeys(input: KeysetInput): PadKey[] {
+  return (input.choice?.options ?? []).map((option) => {
+    const spoken = option.letter ? `${option.label} (${option.letter})` : option.label;
+    return key(`choice:${option.token}`, option.token, option.token, spoken);
+  });
+}
+
+function symbolKeys(input: KeysetInput): PadKey[] {
+  const root = wantsRoot(input);
+  const pi = wantsPi(input);
+  const keys: PadKey[] = [];
+  if (root) keys.push(key("sqrt", "√", "sqrt", "Square root"));
+  if (pi) keys.push(key("pi", "π", "pi", "Pi"));
+  if (root || pi) {
+    keys.push(key("lparen", "(", "("));
+    keys.push(key("rparen", ")", ")"));
+  }
+  return keys;
+}
+
+/** Digits, backspace, a large enter, and a small menu. Minus only when answers can be negative. */
+function integerPad(withMinus: boolean): PadKey[] {
+  const keys: PadKey[] = [...digits(), backspace(), enter(), menuKey()];
+  if (withMinus) keys.push(key("minus", "−", "-", "Minus"));
+  return keys;
+}
+
+/** Keys for the current phase. Arithmetic never includes √, π, a decimal point, or a slash. */
+export function keyset(input: KeysetInput): PadKey[] {
+  const phase = input.phase;
+  if (phase === "welcome" || phase === "bye") return [enter()];
+  if (phase === "menu") return [...digits(), backspace(), enter(), key("q", "Q", "Q", "Quit"), key("reset", "RESET", "RESET", "Reset score")];
+  if (phase === "ask-level" || phase === "ask-digits" || phase === "ask-dividend" || phase === "ask-divisor") {
+    return integerPad(false);
+  }
+  if (phase === "feedback") return [enter(), menuKey()];
+  if (phase === "secret") return [key("y", "Y", "Y"), key("n", "N", "N"), backspace(), enter(), key("b", "B", "B", "Back to menu")];
+  if (phase === "confirm-reset") return [backspace(), enter(), key("reset", "RESET", "RESET", "Confirm reset")];
+  if (phase !== "answer") return [enter()];
+
+  if (input.choice && input.choice.options.length > 0) {
+    return [...choiceKeys(input), backspace(), enter(), menuKey()];
+  }
+  if (input.matrix === "grid") {
+    return [...digits(), key("minus", "−", "-", "Minus"), backspace(), enter(), menuKey()];
+  }
+  if (input.matrix === "shape") {
+    return [...digits(), key("comma", ",", ","), backspace(), enter(), menuKey()];
+  }
+  if (input.tierId === "arithmetic") {
+    return integerPad(input.arithmeticOp === "sub");
+  }
+  // Exponent rules and Roots & Exponents answers are positive integers.
+  // A roots hint that asks for √ still keeps the square-root key.
+  if (input.visualKind === "powers" || (input.tierId === "roots" && !wantsRoot(input) && !wantsPi(input))) {
+    return integerPad(false);
+  }
+
+  const keys: PadKey[] = [
+    ...symbolKeys(input),
+    ...digits(),
+    key("minus", "−", "-", "Minus"),
+    key("dot", ".", "."),
+    key("slash", "/", "/"),
+    key("comma", ",", ","),
+    backspace(),
+    enter(),
+    menuKey(),
+  ];
+  return keys;
+}
+
+/** Insert one pad code at the caret. "sqrt" writes √ and "pi" writes π. */
+export function insertKey(value: string, caret: number, code: string): Caret {
+  const at = Math.max(0, Math.min(Number.isFinite(caret) ? Math.trunc(caret) : 0, value.length));
+  if (code === "backspace") {
+    if (at === 0) return { value, caret: 0 };
+    return { value: value.slice(0, at - 1) + value.slice(at), caret: at - 1 };
+  }
+  if (code === "enter" || code === "menu") return { value, caret: at };
+  const text = code === "sqrt" ? "√" : code === "pi" ? "π" : code;
+  return { value: value.slice(0, at) + text + value.slice(at), caret: at + text.length };
+}
+
+export interface PreviewPiece {
+  text: string;
+  overline: boolean;
+}
+
+/**
+ * Split an answer so each radicand can sit under a bar.
+ * √3/2 overlines 3. √(3/2) overlines 3/2. Text with no √ returns an empty list.
+ */
+export function radicalPieces(value: string): PreviewPiece[] {
+  if (!value.includes("√")) return [];
+  const pieces: PreviewPiece[] = [];
+  let i = 0;
+  while (i < value.length) {
+    if (value[i] !== "√") {
+      const start = i;
+      while (i < value.length && value[i] !== "√") i += 1;
+      pieces.push({ text: value.slice(start, i), overline: false });
+      continue;
+    }
+    pieces.push({ text: "√", overline: false });
+    i += 1;
+    if (value[i] === "(") {
+      let depth = 0;
+      const start = i;
+      while (i < value.length) {
+        const ch = value[i] ?? "";
+        if (ch === "(") depth += 1;
+        if (ch === ")") depth -= 1;
+        i += 1;
+        if (depth === 0) break;
+      }
+      const group = value.slice(start, i);
+      const inner = group.startsWith("(") && group.endsWith(")") ? group.slice(1, -1) : group;
+      if (inner.length > 0) pieces.push({ text: inner, overline: true });
+      continue;
+    }
+    const start = i;
+    while (i < value.length && /[0-9.π]/.test(value[i] ?? "")) i += 1;
+    if (i > start) pieces.push({ text: value.slice(start, i), overline: true });
+  }
+  return pieces;
+}
+
+/** A finger is the primary pointer, and no fine pointer is attached. */
+export function detectCoarsePointer(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+  return window.matchMedia("(pointer: coarse)").matches && !window.matchMedia("(any-pointer: fine)").matches;
+}
+
+let touchInput = false;
+
+export function isTouchInput(): boolean {
+  return touchInput;
+}
+
+function isTypingKey(event: KeyboardEvent): boolean {
+  if (!event.isTrusted) return false;
+  if (event.metaKey || event.ctrlKey || event.altKey) return false;
+  if (event.key === "Enter" || event.key === "Backspace") return true;
+  return event.key.length === 1;
+}
+
+export interface KeypadMount {
+  root: HTMLElement;
+  preview: HTMLElement;
+  input: HTMLInputElement;
+  getQuery: () => KeysetInput;
+  getTarget: () => HTMLInputElement;
+  onEnter: () => void;
+  onMenu: () => void;
+  isLocked: () => boolean;
+  /** First line of a tap. Used to unlock audio before preventDefault. */
+  onGesture?: () => void;
+  onMode?: () => void;
+}
+
+function paintPreview(preview: HTMLElement, value: string, enabled: boolean): void {
+  const pieces = enabled ? radicalPieces(value) : [];
+  const show = pieces.some((piece) => piece.overline);
+  preview.classList.toggle("is-on", show);
+  preview.replaceChildren();
+  if (!show) return;
+  for (const piece of pieces) {
+    const span = document.createElement("span");
+    if (piece.overline) span.className = "bar";
+    span.textContent = piece.text;
+    preview.append(span);
+  }
+}
+
+function placeCaret(target: HTMLInputElement, caret: number): void {
+  try {
+    target.setSelectionRange(caret, caret);
+  } catch {
+    /* Some input types reject a selection range. The value is already updated. */
+  }
+}
+
+/**
+ * Build the dock and keep it in touch mode only.
+ * Returns refresh(), which rebuilds keys after a phase change.
+ */
+export function mountKeypad(mount: KeypadMount): { refresh: () => void } {
+  const { root, preview, input } = mount;
+  root.replaceChildren();
+
+  const setTouch = (next: boolean): void => {
+    if (touchInput === next) return;
+    touchInput = next;
+    root.hidden = !next;
+    document.body.classList.toggle("touch-input", next);
+    render();
+    publishHeight();
+    paintPreview(preview, input.value, next);
+    mount.onMode?.();
+  };
+
+  const sideDock = (): boolean =>
+    document.body.classList.contains("is-centered")
+    && window.matchMedia("(orientation: landscape) and (max-height: 520px)").matches;
+
+  const publishHeight = (): void => {
+    // A side column is not a bottom dock. --keypad-h is only the space under the playfield.
+    const height = root.hidden || sideDock() ? 0 : root.getBoundingClientRect().height;
+    document.documentElement.style.setProperty("--keypad-h", `${Math.ceil(height)}px`);
+  };
+
+  const apply = (pad: PadKey): void => {
+    if (mount.isLocked()) return;
+    if (pad.action === "enter") {
+      mount.onEnter();
+      return;
+    }
+    if (pad.action === "menu") {
+      mount.onMenu();
+      return;
+    }
+    const target = mount.getTarget();
+    const start = target.selectionStart ?? target.value.length;
+    const end = target.selectionEnd ?? start;
+    const selected = start !== end;
+    const base = selected ? target.value.slice(0, start) + target.value.slice(end) : target.value;
+    const replaces = pad.id.startsWith("choice:") || pad.id === "q" || pad.id === "reset" || pad.id === "y" || pad.id === "n" || pad.id === "b";
+    const next = replaces
+      ? { value: pad.insert ?? "", caret: (pad.insert ?? "").length }
+      : pad.action === "backspace" && selected
+        ? { value: base, caret: start }
+        : insertKey(base, start, pad.action === "backspace" ? "backspace" : (pad.insert ?? ""));
+    target.value = next.value;
+    placeCaret(target, next.caret);
+    target.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
+  const makeButton = (pad: PadKey): HTMLButtonElement => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "pad-key";
+    button.dataset.key = pad.id;
+    button.textContent = pad.label;
+    if (pad.ariaLabel) button.setAttribute("aria-label", pad.ariaLabel);
+    if (pad.id.startsWith("choice:")) button.classList.add("is-word");
+    if (pad.id === "enter") button.classList.add("is-enter");
+    if (pad.id === "menu" || pad.id === "b") button.classList.add("is-quiet");
+    button.addEventListener("pointerdown", (event) => {
+      mount.onGesture?.();
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      apply(pad);
+    });
+    return button;
+  };
+
+  const addRow = (keys: PadKey[], weights?: number[]): void => {
+    if (keys.length === 0) return;
+    const row = document.createElement("div");
+    row.className = "pad-row";
+    row.style.gridTemplateColumns = weights && weights.length === keys.length
+      ? weights.map((weight) => `${weight}fr`).join(" ")
+      : `repeat(${keys.length}, minmax(0, 1fr))`;
+    for (const pad of keys) row.append(makeButton(pad));
+    root.append(row);
+  };
+
+  const addActionRow = (keys: PadKey[]): void => {
+    const weights = keys.map((pad) => {
+      if (pad.id === "enter") return 2.6;
+      if (pad.id === "menu" || pad.id === "b") return 0.72;
+      return 1;
+    });
+    addRow(keys, weights);
+  };
+
+  const render = (): void => {
+    root.replaceChildren();
+    if (!touchInput) return;
+    const keys = keyset(mount.getQuery());
+    const byId = new Map(keys.map((pad) => [pad.id, pad]));
+    const take = (...ids: string[]): PadKey[] => ids.flatMap((id) => {
+      const pad = byId.get(id);
+      if (!pad) return [];
+      byId.delete(id);
+      return [pad];
+    });
+    addRow(take("sqrt", "pi", "lparen", "rparen"));
+    addRow(keys.filter((pad) => pad.id.startsWith("choice:")));
+    for (const pad of keys) {
+      if (pad.id.startsWith("choice:")) byId.delete(pad.id);
+    }
+    if (byId.has("7")) {
+      addRow(take("7", "8", "9", "0"));
+      addRow(take("4", "5", "6", "minus"));
+      addRow(take("1", "2", "3", "slash"));
+      const bottom = [...take("backspace", "dot", "comma"), ...take("menu", "b"), ...take("enter")];
+      addActionRow(bottom);
+      addRow(take("y", "n", "q", "reset"));
+    } else {
+      addRow(take("y", "n", "q", "reset"));
+      addActionRow(take("b", "backspace", "menu", "enter"));
+    }
+    publishHeight();
+  };
+
+  const refresh = (): void => {
+    if (!touchInput) {
+      paintPreview(preview, input.value, false);
+      return;
+    }
+    render();
+    paintPreview(preview, input.value, true);
+  };
+
+  input.addEventListener("input", () => {
+    paintPreview(preview, input.value, touchInput);
+  });
+
+  document.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (event.pointerType !== "touch") return;
+      setTouch(true);
+    },
+    true,
+  );
+
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (!isTypingKey(event)) return;
+      setTouch(false);
+    },
+    true,
+  );
+
+  const coarse = window.matchMedia("(pointer: coarse)");
+  const fine = window.matchMedia("(any-pointer: fine)");
+  const onMedia = (): void => {
+    setTouch(coarse.matches && !fine.matches);
+  };
+  coarse.addEventListener("change", onMedia);
+  fine.addEventListener("change", onMedia);
+  const landscape = window.matchMedia("(orientation: landscape) and (max-height: 520px)");
+  landscape.addEventListener("change", () => publishHeight());
+
+  const observer = new ResizeObserver(() => publishHeight());
+  observer.observe(root);
+
+  touchInput = detectCoarsePointer();
+  root.hidden = !touchInput;
+  document.body.classList.toggle("touch-input", touchInput);
+  render();
+  publishHeight();
+  mount.onMode?.();
+
+  return { refresh };
+}
