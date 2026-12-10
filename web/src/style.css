@@ -214,6 +214,10 @@ body:not(.is-centered) .scroll {
   width: auto;
   max-width: 100%;
   min-width: 0;
+  /* The base rule sets min-height: 0 so a flex child can shrink. In this grid that
+     lets a tall menu collapse under the composer. Keep the row at content height
+     and let .terminal scroll. */
+  min-height: auto;
   justify-content: flex-start;
   padding-bottom: 0;
   overflow: visible;
@@ -874,6 +878,7 @@ body.is-centered .scroll {
   text-align: center;
   pointer-events: none;
   background: none;
+  overflow-x: hidden;
 }
 
 body.is-centered .log {
@@ -882,7 +887,10 @@ body.is-centered .log {
   font-size: clamp(1.25rem, 2.6vw, 1.9rem);
   line-height: 1.4;
   color: var(--paper);
+  width: min(780px, 92vw);
   max-width: min(780px, 92vw);
+  min-width: 0;
+  overflow-x: hidden;
 }
 
 body.is-centered .log .fn-f {
@@ -1055,6 +1063,13 @@ body.is-centered[data-play="linear-algebra"] .stage {
   max-height: 36%;
   overflow: hidden;
   z-index: 1;
+}
+
+/* No figure (the expansion types draw none): the question may use most of the screen. */
+body.is-centered[data-play="linear-algebra"]:has(.stage:empty) .scroll {
+  height: auto;
+  max-height: 80%;
+  top: 4%;
 }
 
 body.is-centered[data-play="linear-algebra"]:not(:has(#scroll .log)) .scroll {
@@ -1361,6 +1376,12 @@ body.is-centered.is-wrong[data-play="linear-algebra"] .composer > input {
     drop-shadow(0 0 14px rgba(150, 200, 255, 0.55));
   font-size: clamp(2rem, 5vw, 3.6rem);
   line-height: 1.15;
+  /* A wide formula shrinks in tex.ts. The row never grows a sideways scrollbar. */
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+  overflow-y: hidden;
 }
 
 .math .katex {
@@ -1531,6 +1552,13 @@ body.is-centered .math.fn-g {
 body.is-centered .log {
   white-space: normal;
 }
+
+/* Prose questions wrap inside the viewport. A flex item otherwise grows with its text. */
+body.is-centered .scroll[data-prose] .log.prose {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
 
 body.is-centered[data-play="linear-algebra"] .space-readout .math {
   font-size: clamp(1.35rem, 3.2vw, 2.3rem);

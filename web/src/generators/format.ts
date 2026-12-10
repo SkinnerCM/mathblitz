@@ -227,6 +227,8 @@ export function buildProblem(input: {
   tex?: string;
   matrix?: number[][];
   choice?: ChoiceSpec;
+  upTo?: Problem["upTo"];
+  spanOf?: number;
 }): Problem {
   const values = Array.isArray(input.answer) ? input.answer : [input.answer];
   if (values.some((value) => !Number.isFinite(value))) throw new Error(`non-finite answer for ${input.tierId}`);
