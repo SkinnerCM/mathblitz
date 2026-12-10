@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { gyroVisibleRings, gyroWaveOffset, ringSpan } from "../web/src/ui/gyro";
+import { gyroVisibleRings, gyroWaveOffset, haloLayers, ringSpan } from "../web/src/ui/gyro";
 import { MOMENTUM_SCALE, gyroTilt, ringRadii, ringStage, setMomentumLevel, sideRingLayout, splitRings, stepSurge, stepThird } from "../web/src/ui/motion";
 import { freezePace, noteAnswer, paceNow, resetPace, thawPace } from "../web/src/ui/pace";
 
@@ -172,6 +172,20 @@ describe("side rings", () => {
         expect(tilt).toBeLessThan(1.36);
       }
     }
+  });
+});
+
+describe("phone gyro halo", () => {
+  it("tapers the no-blur fallback from a faint outer edge toward the wire", () => {
+    const layers = haloLayers(0.8, 2);
+    expect(layers).toHaveLength(6);
+    expect(layers[0]?.alpha).toBeLessThan(0.02);
+    for (let index = 1; index < layers.length; index += 1) {
+      expect(layers[index]?.width).toBeLessThan(layers[index - 1]?.width ?? Infinity);
+      expect(layers[index]?.alpha).toBeGreaterThan(layers[index - 1]?.alpha ?? -Infinity);
+    }
+    expect(layers.at(-1)?.width).toBeGreaterThan(2);
+    expect(layers.at(-1)?.alpha).toBeGreaterThan(0.15);
   });
 });
 

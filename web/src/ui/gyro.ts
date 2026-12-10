@@ -175,6 +175,32 @@ function trace(ctx: CanvasRenderingContext2D, points: readonly { x: number; y: n
   ctx.stroke();
 }
 
+/** Phone contexts force shadowBlur to 0. A wide faint stroke stands in for that halo. */
+function shadowHaloMuted(ctx: CanvasRenderingContext2D): boolean {
+  ctx.shadowBlur = 1;
+  const muted = ctx.shadowBlur === 0;
+  ctx.shadowBlur = 0;
+  return muted;
+}
+
+/** Soft stand-in for shadowBlur. Widest and faintest first, then tighter toward the wire. */
+export function haloLayers(halo: number, width: number): { width: number; alpha: number }[] {
+  const glow = Math.min(1, Math.max(0, halo));
+  const outer = width + 7 + glow * 10;
+  const inner = width + 0.55;
+  const cap = Math.min(0.34, 0.08 + glow * 0.2);
+  const count = 6;
+  const layers: { width: number; alpha: number }[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const t = i / (count - 1);
+    layers.push({
+      width: outer + (inner - outer) * t,
+      alpha: cap * (0.04 + 0.96 * t * t),
+    });
+  }
+  return layers;
+}
+
 /** Draw the right-hand wire rings on the ambient canvas. */
 export function paintGyro(ctx: CanvasRenderingContext2D, frame: GyroFrame): void {
   if (frame.presence < 0.04 || !(frame.reach > 0)) return;
@@ -183,6 +209,7 @@ export function paintGyro(ctx: CanvasRenderingContext2D, frame: GyroFrame): void
   const edge = Math.min(1, Math.max(0, frame.teeth));
   const halo = Math.min(1, Math.max(0, frame.glow));
   const flare = halo > 0 ? Math.max(0, frame.surge) : 0;
+  const softHalo = shadowHaloMuted(ctx);
   const red = Math.round(186 + (255 - 186) * bright);
   const green = Math.round(214 + (255 - 214) * bright);
   const ink = Math.min(1, 0.18 + bright * 0.72);
@@ -203,12 +230,23 @@ export function paintGyro(ctx: CanvasRenderingContext2D, frame: GyroFrame): void
     const color = ring.gate === "base" ? `rgb(${red}, ${green}, 255)` : "rgb(255, 255, 255)";
     ctx.strokeStyle = color;
     if (halo > 0.02) {
-      ctx.shadowColor = `rgba(255, 255, 255, ${Math.min(0.9, 0.35 + halo * 0.5).toFixed(3)})`;
-      ctx.shadowBlur = Math.min(16, 5 + halo * 8 + Math.min(4, flare * 2));
-      ctx.lineWidth = width + halo * 0.8;
-      ctx.globalAlpha = frame.presence * shown * Math.min(0.95, 0.28 + halo * 0.5) * ring.ink;
-      trace(ctx, points, frame.cx, frame.cy, frame.reach, 0, points.length);
-      ctx.shadowBlur = 0;
+      if (softHalo) {
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = "rgb(255, 255, 255)";
+        for (const layer of haloLayers(halo, width)) {
+          ctx.lineWidth = layer.width;
+          ctx.globalAlpha = frame.presence * shown * layer.alpha * ring.ink;
+          trace(ctx, points, frame.cx, frame.cy, frame.reach, 0, points.length);
+        }
+        ctx.strokeStyle = color;
+      } else {
+        ctx.shadowColor = `rgba(255, 255, 255, ${Math.min(0.9, 0.35 + halo * 0.5).toFixed(3)})`;
+        ctx.shadowBlur = Math.min(16, 5 + halo * 8 + Math.min(4, flare * 2));
+        ctx.lineWidth = width + halo * 0.8;
+        ctx.globalAlpha = frame.presence * shown * Math.min(0.95, 0.28 + halo * 0.5) * ring.ink;
+        trace(ctx, points, frame.cx, frame.cy, frame.reach, 0, points.length);
+        ctx.shadowBlur = 0;
+      }
     }
     ctx.lineWidth = width;
     ctx.globalAlpha = frame.presence * shown * ink * ring.ink;

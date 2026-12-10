@@ -92,9 +92,16 @@ function placeTag(
   el.style.top = `${Math.min(maxY, Math.max(4, spot[1]))}px`;
 }
 
+function rendererRatio(): number {
+  const native = window.devicePixelRatio || 1;
+  const phone = window.matchMedia("(pointer: coarse)").matches && !window.matchMedia("(any-pointer: fine)").matches;
+  return phone ? 1 : Math.min(native, 2);
+}
+
 export function mountSpace(host: HTMLElement, spec: SpaceSpec): { dispose: () => void } {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const phone = rendererRatio() === 1;
+  const renderer = new THREE.WebGLRenderer({ antialias: !phone, alpha: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(rendererRatio());
   renderer.setClearColor(0x000000, 0);
   renderer.domElement.style.width = "100%";
   renderer.domElement.style.height = "100%";

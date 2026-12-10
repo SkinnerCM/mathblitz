@@ -252,6 +252,27 @@ def cutoff_curve(n: int, open_hz: float, closed_hz: float = 620.0) -> np.ndarray
     return closed_hz + (open_hz - closed_hz) * amount
 
 
+def highpass(x: np.ndarray, cutoff: float) -> np.ndarray:
+    """One-pole highpass. A phone speaker and earbuds distort a hot C2 into a click; a desktop woofer does not."""
+    r = math.exp(-2.0 * math.pi * min(cutoff, SR * 0.45) / SR)
+    try:
+        from scipy.signal import lfilter
+    except ImportError:
+        lfilter = None
+    if lfilter is not None:
+        out, _ = lfilter([r, -r], [1.0, -r], x, zi=np.zeros(1))
+        return np.asarray(out, dtype=np.float64)
+    y = np.empty_like(x)
+    prev_x = 0.0
+    prev_y = 0.0
+    for i, sample in enumerate(x):
+        value = float(sample)
+        prev_y = r * (prev_y + value - prev_x)
+        prev_x = value
+        y[i] = prev_y
+    return y
+
+
 def lowpass(x: np.ndarray, cutoff: np.ndarray) -> np.ndarray:
     try:
         from scipy.signal import lfilter
@@ -281,14 +302,11 @@ def lowpass(x: np.ndarray, cutoff: np.ndarray) -> np.ndarray:
 
 
 def space(x: np.ndarray) -> np.ndarray:
+    """A few long repeats. The short 29–71 ms copies clustered every attack into a crackle on a phone speaker."""
     y = x.copy()
     delay = int(round(0.5625 * SR))
     for k, amp in enumerate((0.30, 0.18, 0.10, 0.06)):
         shift = delay * (k + 1)
-        if shift < len(y):
-            y[shift:] += amp * x[:-shift]
-    for ms, amp in ((29, 0.10), (47, 0.07), (71, 0.045)):
-        shift = int(ms * SR / 1000)
         if shift < len(y):
             y[shift:] += amp * x[:-shift]
     return y
@@ -301,6 +319,11 @@ def finish(take: np.ndarray, fade: bool) -> np.ndarray:
     elif peak < 0.08 and peak > 0:
         take = take * (0.16 / peak)
     take = np.tanh(take * 1.15)
+    if not fade and take.size > 64:
+        # Spread the loop join across 12 ms so the seam is a slope, not a click.
+        n = int(0.012 * SR)
+        delta = float(take[0] - take[-1])
+        take[-n:] += delta * np.linspace(0.0, 1.0, n)
     if fade:
         inn = int(0.012 * SR)
         out = int(0.08 * SR)
@@ -474,9 +497,12 @@ def render_major_loop(
     for start, end, chord in chords:
         add_pad(body, start * BEAT, end * BEAT, [P[name] for name in chord], 0.1)
     place_notes(lead, melody, 0.0, 0.4)
-    place_drive(lead, 0.0, pulse, drive, allowed, sixteenths)
+    # The eighth-note pulse and its octave tick are what a phone speaker turns into crackle.
+    del drive, pulse, allowed, sixteenths
+    # Two poles around 110 Hz. C2 (65 Hz) is what small drivers clip; the chord tones above it stay.
+    body = highpass(highpass(np.tile(body, 2), 110.0), 110.0)
     curve = np.tile(cutoff_curve(LOOP_N, open_hz, closed_hz=900.0), 2)
-    mixed = lowpass(np.tile(body, 2), curve) + np.tile(lead, 2)
+    mixed = lowpass(body, curve) + np.tile(lead, 2)
     wet = space(mixed)
     return finish(wet[LOOP_N : LOOP_N * 2], fade=False)
 
@@ -491,15 +517,9 @@ def render_major_bridge(rows: list[tuple[float, float, str, float]], pulse: list
     body += 0.06 * np.sin(2 * math.pi * snap(P[drone], BRIDGE_S) * t) * np.linspace(0.35, 1.0, n)
     for start, dur, name, amp in rows:
         add_tone(lead, start, dur, P[name], amp, 0.38)
-    step = BEAT / 2
-    beat = 0.0
-    k = 0
-    while beat < BRIDGE_S - 0.15:
-        name = pulse[k % len(pulse)]
-        quarter = abs((beat / BEAT) - round(beat / BEAT)) < 1e-6
-        add_tone(lead, beat, 0.06, P[name], drive * (1.0 if quarter else 0.45), 0.28)
-        beat += step
-        k += 1
+    # The half-beat plucks were the same crackle, one step shorter.
+    del pulse, drive
+    body = highpass(highpass(body, 110.0), 110.0)
     sweep = np.linspace(700.0, 4200.0, n)
     mixed = lowpass(body, sweep) + lead
     return finish(space(mixed)[:BRIDGE_N], fade=True)
