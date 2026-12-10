@@ -2432,6 +2432,17 @@ body.touch-input .pad-key.is-quiet {
   font-size: 0.72rem;
 }
 
+body.touch-input .pad-key.is-keyboard {
+  font-size: 0.78rem;
+  letter-spacing: 0.01em;
+}
+
+/* The phone keyboard covers the bottom. Fit the menu in the space above it. */
+body.touch-input.keyboard-open:not(.is-centered) .terminal {
+  height: var(--keyboard-viewport, 100dvh);
+  transform: translateY(var(--keyboard-offset, 0px));
+}
+
 body.touch-input .composer {
   flex-wrap: wrap;
   border: none;

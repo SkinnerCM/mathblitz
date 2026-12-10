@@ -1,6 +1,6 @@
 import { HINT_PI, HINT_ROOT } from "../generators/format";
 
-export type PadAction = "backspace" | "enter" | "menu";
+export type PadAction = "backspace" | "enter" | "menu" | "keyboard";
 
 export interface PadKey {
   id: string;
@@ -70,6 +70,15 @@ function menuKey(): PadKey {
   return { id: "menu", label: "menu", action: "menu", ariaLabel: "Menu" };
 }
 
+function keyboardKey(): PadKey {
+  return { id: "keyboard", label: "keyboard", action: "keyboard", ariaLabel: "Keyboard" };
+}
+
+/** Free text (a name, NAME, BOARD) is only available from the menu and the name prompt. */
+export function allowsSystemKeyboard(phase: string): boolean {
+  return phase === "menu" || phase === "ask-name";
+}
+
 function wantsRoot(input: KeysetInput): boolean {
   if (input.tierId === "arithmetic") return false;
   if (input.tierId === "trigonometry") return true;
@@ -115,7 +124,17 @@ function integerPad(withMinus: boolean): PadKey[] {
 export function keyset(input: KeysetInput): PadKey[] {
   const phase = input.phase;
   if (phase === "welcome" || phase === "bye") return [enter()];
-  if (phase === "menu") return [...digits(), backspace(), enter(), key("q", "Q", "Q", "Quit"), key("reset", "RESET", "RESET", "Reset score")];
+  if (phase === "menu") {
+    return [
+      ...digits(),
+      backspace(),
+      enter(),
+      key("q", "Q", "Q", "Quit"),
+      key("reset", "RESET", "RESET", "Reset score"),
+      keyboardKey(),
+    ];
+  }
+  if (phase === "ask-name") return [keyboardKey(), backspace(), enter()];
   if (phase === "ask-level" || phase === "ask-digits" || phase === "ask-dividend" || phase === "ask-divisor") {
     return integerPad(false);
   }
@@ -219,9 +238,20 @@ export function detectCoarsePointer(): boolean {
 }
 
 let touchInput = false;
+let systemKeyboard = false;
+let dismissSystemKeyboardImpl = (): void => {};
+
+/** Hide the phone keyboard. A command has been sent, or the menu button row changed. */
+export function dismissSystemKeyboard(): void {
+  dismissSystemKeyboardImpl();
+}
 
 export function isTouchInput(): boolean {
   return touchInput;
+}
+
+export function isSystemKeyboardOpen(): boolean {
+  return systemKeyboard;
 }
 
 function isTypingKey(event: KeyboardEvent): boolean {
@@ -296,7 +326,42 @@ export function mountKeypad(mount: KeypadMount): { refresh: () => void } {
     document.documentElement.style.setProperty("--keypad-h", `${Math.ceil(height)}px`);
   };
 
+  const syncKeyboardViewport = (): void => {
+    const style = document.documentElement.style;
+    if (!systemKeyboard) {
+      style.setProperty("--keyboard-viewport", "100dvh");
+      style.setProperty("--keyboard-offset", "0px");
+      document.body.classList.remove("keyboard-open");
+      return;
+    }
+    const viewport = window.visualViewport;
+    const height = viewport ? viewport.height : window.innerHeight;
+    const offset = viewport ? viewport.offsetTop : 0;
+    style.setProperty("--keyboard-viewport", `${Math.round(height)}px`);
+    style.setProperty("--keyboard-offset", `${Math.round(offset)}px`);
+    document.body.classList.add("keyboard-open");
+  };
+
+  const closeSystemKeyboard = (): void => {
+    if (!systemKeyboard) return;
+    systemKeyboard = false;
+    if (touchInput) input.inputMode = "none";
+    syncKeyboardViewport();
+    input.blur();
+  };
+  dismissSystemKeyboardImpl = closeSystemKeyboard;
+
+  const openSystemKeyboard = (): void => {
+    if (mount.isLocked()) return;
+    if (!allowsSystemKeyboard(mount.getQuery().phase)) return;
+    systemKeyboard = true;
+    input.inputMode = "text";
+    syncKeyboardViewport();
+    input.focus({ preventScroll: true });
+  };
+
   const apply = (pad: PadKey): void => {
+    closeSystemKeyboard();
     if (mount.isLocked()) return;
     if (pad.action === "enter") {
       mount.onEnter();
@@ -332,15 +397,25 @@ export function mountKeypad(mount: KeypadMount): { refresh: () => void } {
     if (pad.id.startsWith("choice:")) button.classList.add("is-word");
     if (pad.id === "enter") button.classList.add("is-enter");
     if (pad.id === "menu" || pad.id === "b") button.classList.add("is-quiet");
+    if (pad.id === "keyboard") button.classList.add("is-keyboard");
     button.addEventListener("pointerdown", (event) => {
       mount.onGesture?.();
+      // Keep the button from taking focus. The keyboard key still opens the
+      // field from its click, which is the gesture phones use to show a keyboard.
       event.preventDefault();
       event.stopPropagation();
+    });
+    button.addEventListener("pointerup", (event) => {
+      if (pad.action !== "keyboard") return;
+      event.preventDefault();
+      event.stopPropagation();
+      openSystemKeyboard();
     });
     button.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      apply(pad);
+      if (pad.action === "keyboard") openSystemKeyboard();
+      else apply(pad);
     });
     return button;
   };
@@ -387,15 +462,16 @@ export function mountKeypad(mount: KeypadMount): { refresh: () => void } {
       addRow(take("1", "2", "3", "slash"));
       const bottom = [...take("backspace", "dot", "comma"), ...take("menu", "b"), ...take("enter")];
       addActionRow(bottom);
-      addRow(take("y", "n", "q", "reset"));
+      addRow(take("y", "n", "q", "reset", "keyboard"));
     } else {
-      addRow(take("y", "n", "q", "reset"));
+      addRow(take("y", "n", "q", "reset", "keyboard"));
       addActionRow(take("b", "backspace", "menu", "enter"));
     }
     publishHeight();
   };
 
   const refresh = (): void => {
+    if (!allowsSystemKeyboard(mount.getQuery().phase)) closeSystemKeyboard();
     if (!touchInput) {
       paintPreview(preview, input.value, false);
       return;
@@ -406,6 +482,13 @@ export function mountKeypad(mount: KeypadMount): { refresh: () => void } {
 
   input.addEventListener("input", () => {
     paintPreview(preview, input.value, touchInput);
+  });
+
+  input.addEventListener("blur", () => {
+    if (!systemKeyboard) return;
+    systemKeyboard = false;
+    if (touchInput) input.inputMode = "none";
+    syncKeyboardViewport();
   });
 
   document.addEventListener(
@@ -421,6 +504,9 @@ export function mountKeypad(mount: KeypadMount): { refresh: () => void } {
     "keydown",
     (event) => {
       if (!isTypingKey(event)) return;
+      // Letters from the phone keyboard stay in the touch layout. A hardware
+      // keyboard still leaves it, because that keydown happens with the button off.
+      if (systemKeyboard) return;
       setTouch(false);
     },
     true,
@@ -435,6 +521,9 @@ export function mountKeypad(mount: KeypadMount): { refresh: () => void } {
   fine.addEventListener("change", onMedia);
   const landscape = window.matchMedia("(orientation: landscape) and (max-height: 520px)");
   landscape.addEventListener("change", () => publishHeight());
+  const viewport = window.visualViewport;
+  viewport?.addEventListener("resize", syncKeyboardViewport);
+  viewport?.addEventListener("scroll", syncKeyboardViewport);
 
   const observer = new ResizeObserver(() => publishHeight());
   observer.observe(root);

@@ -132,6 +132,15 @@ describe("context-aware keypad keysets", () => {
     expect(ids).not.toEqual(expect.arrayContaining(["minus", "dot", "slash", "comma"]));
   });
 
+  it("offers the phone keyboard on the menu and the name prompt only", () => {
+    expect(idsFor({ phase: "menu" })).toContain("keyboard");
+    expect(idsFor({ phase: "ask-name" })).toEqual(["keyboard", "backspace", "enter"]);
+    expect(idsFor({ phase: "answer", tierId: "arithmetic", arithmeticOp: "add" })).not.toContain("keyboard");
+    expect(idsFor({ phase: "ask-level" })).not.toContain("keyboard");
+    expect(idsFor({ phase: "feedback" })).not.toContain("keyboard");
+    expect(keyset({ phase: "menu" }).find((key) => key.id === "keyboard")?.action).toBe("keyboard");
+  });
+
   it("exposes touch actions for menu, feedback, and choice phases", () => {
     const menu = idsFor({ phase: "menu" });
     expect(menu).toEqual(expect.arrayContaining(["q", "reset"]));

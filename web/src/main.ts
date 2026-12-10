@@ -32,7 +32,7 @@ import {
 } from "./ui/singularity";
 import { resumeSound, setBedSuspended, setSound, setSoundMuted } from "./ui/soundscape";
 import { loadKatex, mountMath } from "./ui/tex";
-import { isTouchInput, mountKeypad, type KeysetInput } from "./ui/keypad";
+import { dismissSystemKeyboard, isSystemKeyboardOpen, isTouchInput, mountKeypad, type KeysetInput } from "./ui/keypad";
 import { phoneBalanceLines, renderVisual, showsBalance } from "./ui/visuals";
 import { fetchTop, loadPlayerName, normalizeName, rankScores, savePlayerName, shouldPostScore, submitHighScore } from "./scoreboard/client";
 import { COSMOS_PATTERNS, COSMOS_STRUCTURES, cosmosAt, cosmosUnit } from "./ui/streak-cosmos";
@@ -649,6 +649,7 @@ function showPlain(text: string): void {
   pre.className = "log";
   pre.textContent = text;
   scroll.append(pre);
+  refreshKeypad();
 }
 
 function askName(editing: boolean, note = ""): void {
@@ -1927,6 +1928,7 @@ form.addEventListener("submit", (event) => {
   input.value = "";
   syncAnswerCaret();
   handle(raw);
+  dismissSystemKeyboard();
   if (!answerGrid.querySelector("input")) input.focus();
 });
 
@@ -2062,9 +2064,9 @@ function keypadQuery(): KeysetInput {
 }
 
 function syncInputMode(): void {
-  const mode = isTouchInput() ? "none" : "text";
+  const mode = !isTouchInput() || isSystemKeyboardOpen() ? "text" : "none";
   input.inputMode = mode;
-  for (const cell of gridInputs()) cell.inputMode = mode;
+  for (const cell of gridInputs()) cell.inputMode = isTouchInput() ? "none" : "text";
 }
 
 function activeField(): HTMLInputElement {
