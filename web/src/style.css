@@ -260,36 +260,34 @@ body.is-awake:not(.is-centered) .status {
   pointer-events: none;
   opacity: calc(var(--streak-smoke, 0) * 0.92);
   border-radius: 50%;
-  /* Soft ellipse so the wash cannot harden into a blurred rectangle, and the
-     mass sits on the digits instead of climbing into the score line. */
-  mask-image: radial-gradient(ellipse 78% 70% at 46% 50%, #000 0%, transparent calc(54% + var(--streak-wind, 0) * 28%));
-  -webkit-mask-image: radial-gradient(ellipse 78% 70% at 46% 50%, #000 0%, transparent calc(54% + var(--streak-wind, 0) * 28%));
+  background: transparent;
+  /* No mask and no blur filter here. A masked, blurred rectangle composites as a
+     solid black slab, and the digit glow dies on its edge. */
 }
 
 .streak-smoke::before,
 .streak-smoke::after {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: -28%;
   border-radius: 50%;
-  filter: blur(calc(5px + var(--streak-smoke, 0) * 7px));
   background:
-    radial-gradient(circle at 18% 58%, rgb(var(--streak-rgb, 150 28 34) / 0.85) 0 7%, transparent 16%),
-    radial-gradient(circle at 78% 46%, rgb(var(--streak-rgb, 150 28 34) / 0.7) 0 6%, transparent 15%),
-    radial-gradient(circle at 46% 78%, rgb(var(--streak-rgb, 150 28 34) / 0.65) 0 8%, transparent 18%),
-    radial-gradient(circle at 62% 28%, rgb(var(--streak-rgb, 150 28 34) / 0.4) 0 5%, transparent 12%),
-    radial-gradient(circle at 30% 36%, rgb(var(--streak-rgb, 150 28 34) / 0.45) 0 5%, transparent 13%),
-    radial-gradient(circle at 88% 72%, rgb(var(--streak-rgb, 150 28 34) / 0.35) 0 4%, transparent 11%);
+    radial-gradient(circle at 18% 58%, rgb(var(--streak-rgb, 150 28 34) / 0.55) 0 4%, transparent 42%),
+    radial-gradient(circle at 78% 46%, rgb(var(--streak-rgb, 150 28 34) / 0.45) 0 4%, transparent 40%),
+    radial-gradient(circle at 46% 78%, rgb(var(--streak-rgb, 150 28 34) / 0.4) 0 5%, transparent 46%),
+    radial-gradient(circle at 62% 28%, rgb(var(--streak-rgb, 150 28 34) / 0.28) 0 3%, transparent 34%),
+    radial-gradient(circle at 30% 36%, rgb(var(--streak-rgb, 150 28 34) / 0.3) 0 3%, transparent 36%),
+    radial-gradient(circle at 88% 72%, rgb(var(--streak-rgb, 150 28 34) / 0.22) 0 3%, transparent 32%);
   animation: streak-swirl max(4.5s, calc(13s - var(--streak-smoke, 0) * 7s - var(--streak-wind, 0) * 4s)) linear infinite;
 }
 
 .streak-smoke::after {
   background:
-    radial-gradient(circle at 70% 70%, rgb(var(--streak-rgb, 150 28 34) / 0.75) 0 6%, transparent 15%),
-    radial-gradient(circle at 24% 42%, rgb(var(--streak-rgb, 150 28 34) / 0.6) 0 7%, transparent 16%),
-    radial-gradient(circle at 52% 18%, rgb(var(--streak-rgb, 150 28 34) / 0.32) 0 4%, transparent 11%),
-    radial-gradient(circle at 40% 64%, rgb(var(--streak-rgb, 150 28 34) / 0.5) 0 5%, transparent 14%),
-    radial-gradient(circle at 84% 34%, rgb(var(--streak-rgb, 150 28 34) / 0.4) 0 5%, transparent 12%);
+    radial-gradient(circle at 70% 70%, rgb(var(--streak-rgb, 150 28 34) / 0.48) 0 4%, transparent 42%),
+    radial-gradient(circle at 24% 42%, rgb(var(--streak-rgb, 150 28 34) / 0.4) 0 4%, transparent 44%),
+    radial-gradient(circle at 52% 18%, rgb(var(--streak-rgb, 150 28 34) / 0.22) 0 3%, transparent 32%),
+    radial-gradient(circle at 40% 64%, rgb(var(--streak-rgb, 150 28 34) / 0.32) 0 3%, transparent 38%),
+    radial-gradient(circle at 84% 34%, rgb(var(--streak-rgb, 150 28 34) / 0.26) 0 3%, transparent 34%);
   animation-name: streak-swirl-back;
   animation-duration: max(5s, calc(17s - var(--streak-smoke, 0) * 8s - var(--streak-wind, 0) * 5s));
 }
@@ -335,19 +333,22 @@ body.is-awake:not(.is-centered) .status {
   animation: streak-breathe 1.8s ease-in-out infinite;
 }
 
-/* Effects share the streak origin. The box is only a safety margin: the
-   radial mask is already clear before the rectangle, on every side. */
+/* Effects share the streak origin. The fade is a mask only: overflow would
+   turn this into a black rectangle under the digit glow. White (not black)
+   marks the visible part so a luminance mask cannot paint a black plate. */
 .streak-fx {
   position: absolute;
   left: -2.6em;
   top: -2.4em;
   width: 7.2em;
   height: 5.2em;
-  overflow: hidden;
+  overflow: visible;
   pointer-events: none;
-  mask-image: radial-gradient(ellipse 28% 34% at 49% 54%, #000 0%, #000 28%, transparent 100%);
-  -webkit-mask-image: radial-gradient(ellipse 28% 34% at 49% 54%, #000 0%, #000 28%, transparent 100%);
+  background: transparent;
+  mask-image: radial-gradient(ellipse 42% 48% at 49% 54%, #fff 0%, #fff 18%, transparent 72%);
+  -webkit-mask-image: radial-gradient(ellipse 42% 48% at 49% 54%, #fff 0%, #fff 18%, transparent 72%);
   mask-mode: alpha;
+  -webkit-mask-mode: alpha;
   mask-repeat: no-repeat;
   -webkit-mask-repeat: no-repeat;
 }
