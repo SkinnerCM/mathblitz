@@ -21,16 +21,18 @@ Open the URL Vite prints. `npm run build` writes a static site to `web/dist`. `n
 | `/` | Normal play. Score and best are saved in this browser. |
 | `/?new=1` | A fresh run from 0 that is not saved. Unlocks and the unlock moment still happen. |
 | `?seed=1` | Add this to any address for a repeatable problem sequence. |
+| `?streak=200` | Dev server only. Jump the streak counter to that count so a phase can be previewed. Add `&gen=3` to force a later visual generation. Nothing is saved. |
+| `?steady=300` | Dev server only. Jump momentum, not the streak, so later rings can be previewed. Nothing is saved. |
 
 ## Rules
 
 - Arithmetic scores +100. Each later topic is worth double the one before it, and a wrong answer costs the same amount on that topic. Input that isn't an answer (empty, a malformed number, an unlisted choice, or an incomplete matrix) does not change the score.
-- A topic stays locked until two things are true: your best score has reached its bar, and you have enough correct answers on the topic just before it. Six correct arithmetic answers open Roots & Exponents. The music can start on the third. Six correct roots answers open Pre-algebra, and each topic after that asks for two more than the one before it. Topics stay unlocked if the current score drops. The first time one opens, a chime plays and you're asked whether to jump straight into it (Y or N). Grinding arithmetic cannot open Algebra 1 or anything after it.
+- A topic stays locked until two things are true: your best score has reached its bar, and you have enough correct answers on the topic just before it. Fifty correct arithmetic answers open Roots & Exponents. The music can start on the third. Six correct roots answers open Pre-algebra, and each topic after that asks for two more than the one before it. Topics stay unlocked if the current score drops. The first time one opens, a chime plays and you're asked whether to jump straight into it (Y or N). Grinding arithmetic cannot open Algebra 1 or anything after it.
 - At the menu, 1–4 are the four operations. 5–17 are the later topics once they unlock. Q quits. RESET twice clears the saved score.
 - Arithmetic (topics 1–4) explains Enter and B after the first two correct answers. After that, Enter grades the answer and moves straight to the next problem. A wrong answer stays on that problem, shakes it, and shows "try again" for a moment. B on an answer returns to the menu. An unlock asks for Y or N; Enter alone does not choose.
 - From topic 5 up there is no feedback text. A right answer glows green, plays a soft tone, and moves to the next problem. A wrong answer glows red and you try the same problem again. B or Esc on an empty answer returns to the menu. M on an empty answer mutes the sounds.
 - On the 35th correct answer since you last left the menu (or loaded the page), the music fades and the whole screen, score and corners included, falls into a single point at the centre over 4 s, like flat space sinking into a gravity well. It does not spin. Content is pulled in on gently curved paths and stretched toward the centre as it goes, and the fall speeds up until the last moment. Safari gets a plain smooth shrink without the warp. A card then reads "Congrats, you did 35 problems." "I'm done" returns to the menu. "What are you doing? Don't take it away" plays the fall in reverse in 2 s and play continues where it was, with the same music. Pick with the mouse, arrow keys and Enter, or 1 and 2. It happens once per run, and going back to the menu starts the count again. If that answer also unlocks a topic, the unlock question comes first. With reduced motion turned on, the screen fades instead of collapsing. The pause does not count as a stall, so your steady run, the rings and the music's pace carry on exactly where they were.
-- Arithmetic problems use a larger terminal font (about 22-26 px, depending on screen width), and the answer you type, the prompt and the cursor are the same size (`--problem-size` in `style.css`). Steady right answers at a good pace light up rings behind the problem. Two rings appear first, a third after 42 steady answers on medium, a fourth after 84 and a fifth after 126 (easy needs 20% fewer, hard 10% more). Rings 4 and 5 each spin opposite to the ring inside them. The rings squeeze closer together as new ones arrive, so all five stay on screen. A miss or a long stall resets the run.
+- Arithmetic problems use a larger terminal font (about 22-26 px, depending on screen width), and the answer you type, the prompt and the cursor are the same size (`--problem-size` in `style.css`). Steady right answers at a good pace light up rings behind the problem. Two rings appear first, a third after 42 steady answers on medium, a fourth after 84 and a fifth after 126 (easy needs 20% fewer, hard 10% more). Rings 4 and 5 each spin opposite to the ring inside them. The fifth is a plain circle with small branching marks on its edge. The rings squeeze closer together as new ones arrive, so all five stay on screen. A miss steps the run back about one stage. After about two seconds without an answer the run eases backward, fast at first and then tapering, and one pause cannot unwind it back to the start. In test mode the run climbs faster and does not go backward.
 - Choice questions list their options as words with a short letter, for example "converges (C) or diverges (D)". You can type either the letter or the word.
 - Vector and matrix answers ask for the shape first (`2,1`, `2x1`, or `2 1`, each side 1–4) and then open a bracketed grid. Arrow keys, Tab, and Backspace move between cells. Enter grades the grid. A wrong shape is a wrong answer.
 - Division problems divide evenly. Arithmetic operands have exactly the number of digits you asked for (1–8, or 1–7 for multiplication).
@@ -40,23 +42,40 @@ Open the URL Vite prints. `npm run build` writes a static site to `web/dist`. `n
 | Best score | Correct on the previous topic | Points | Topic | What you practice |
 | --- | --- | --- | --- | --- |
 | 0 | — | 100 | Arithmetic | Add, subtract, multiply, divide |
-| 600 | 6 arithmetic | 200 | Roots & Exponents | Roots and integer powers |
-| 1,800 | 6 roots | 400 | Pre-algebra | Evaluate, combine, one-step equations |
-| 5,000 | 8 pre-algebra | 800 | Algebra 1 | Linear equations, slope, functions |
-| 13,000 | 10 algebra 1 | 1,600 | Algebra 2 | Quadratics, logs, exponent rules |
-| 32,200 | 12 algebra 2 | 3,200 | Geometry | Area, circles, right triangles |
-| 77,000 | 14 geometry | 6,400 | Trigonometry | Special angles and ratios |
-| 179,400 | 16 trigonometry | 12,800 | Pre-calculus | Sequences, composition, rates |
-| 409,800 | 18 pre-calculus | 25,600 | Calculus | Derivatives, integrals, limits, and series |
-| 921,800 | 20 calculus | 51,200 | Linear Algebra | Determinants, dot products, matrices |
-| 2,048,200 | 22 linear algebra | 102,400 | Multivariable Calculus | Partials, gradients, limits, multiple integrals |
-| 4,505,800 | 24 multivariable | 204,800 | Vector Calculus | Normals, divergence, curl, line integrals |
-| 9,830,600 | 26 vector calculus | 409,600 | Differential Equations | First-order ODEs, roots, slope fields |
-| 21,299,400 | 28 differential equations | 819,200 | Probability | Counting, conditional probability, expectation |
+| 5,000 | 50 arithmetic | 200 | Roots & Exponents | Roots and integer powers |
+| 6,200 | 6 roots | 400 | Pre-algebra | Evaluate, combine, one-step equations |
+| 9,400 | 8 pre-algebra | 800 | Algebra 1 | Linear equations, slope, functions |
+| 17,400 | 10 algebra 1 | 1,600 | Algebra 2 | Quadratics, logs, exponent rules |
+| 36,600 | 12 algebra 2 | 3,200 | Geometry | Area, circles, right triangles |
+| 81,400 | 14 geometry | 6,400 | Trigonometry | Special angles and ratios |
+| 183,800 | 16 trigonometry | 12,800 | Pre-calculus | Sequences, composition, rates |
+| 414,200 | 18 pre-calculus | 25,600 | Calculus | Derivatives, integrals, limits, and series |
+| 926,200 | 20 calculus | 51,200 | Linear Algebra | Determinants, dot products, matrices |
+| 2,052,600 | 22 linear algebra | 102,400 | Multivariable Calculus | Partials, gradients, limits, multiple integrals |
+| 4,510,200 | 24 multivariable | 204,800 | Vector Calculus | Normals, divergence, curl, line integrals |
+| 9,835,000 | 26 vector calculus | 409,600 | Differential Equations | First-order ODEs, roots, slope fields |
+| 21,303,800 | 28 differential equations | 819,200 | Probability | Counting, conditional probability, expectation |
 
 From topic 5 up, questions are typeset with KaTeX and each one has a figure that animates once and then holds still. The figures include plots, shapes, a unit circle, 3D vectors and matrices (three.js, loaded only when needed), surfaces, vector fields, slope fields, and distributions.
 
 Score, best score, and correct answers per topic are stored in `localStorage` under `mathblitz.v1`. An older save keeps its score and starts the solve counts at zero, so skipped topics lock again until the topic before them is solved.
+
+## Scoreboard
+
+The game stays a static GitHub Pages site. Scores go to Supabase only when `web/src/config/supabase.ts` has a project URL and anon key. Leave either one empty and play continues with no board. A hung or failed request gives up after four seconds and the board says "Scoreboard is quiet right now."
+
+The name is kept in this browser under `mathblitz.player` (RESET does not clear it). The first visit asks once; Enter skips. `NAME` on the menu changes it. `BOARD` prints the top 10 as rank, name, and best score. A correct answer that raises your best, and only that, is inserted. Test mode and a fresh unsaved run (`?new=1`) do not post.
+
+Paste `web/supabase/schema.sql` into the Supabase SQL editor once. It creates `public.scores` (username, score, created_at) and a `leaderboard` view of each name's best score. Row level security:
+
+- `anon` and `authenticated` may `SELECT` every row.
+- They may `INSERT` a row whose name is 1–24 characters (letters, numbers, spaces, `.`, `_`, `-`) and whose score is between 0 and 1e12.
+- They cannot `UPDATE` or `DELETE`. There is no policy for those, and the grants do not include them.
+- `leaderboard` is `security_invoker`, so the select policy still applies.
+
+The anon key is public in the page. The policies above are what keep the table to reads and new scores. There is no account, so anyone with that key can insert a score up to the cap, including one under another name. That is the tradeoff for play without sign-in. Updates and deletes stay closed. Swap the URL and key in `web/src/config/supabase.ts` only.
+
+Nothing about a streak is on screen before 15 correct answers in a row. Then a large black count fades in under the score line and grows as the run continues. The digits stay black and show by a glow that heats in one continuous gradient: dark red, bright red, orange, yellow, yellowish-white, exact white at 100, then bluish-white at 120. Smoke curls around the number in soft wisps and gets wilder as the run climbs. At 100 the lightning is gone and tiny particles loop away from the digits and fade. Past 100 the smoke thins into a plasma of arcs and a soft corona. From 150 the field flares and throws off a wave. From 175 it slows, spins faster, and falls inward. Around 200 a dark core, a tilted disk, a thin ring, and the occasional jet take over. Toward 300 the disk tightens and the field warps, then it flashes and a new seeded look begins. The streak count does not reset. Later cycles keep changing shape, color, and motion, and each one leaves a star beside the number, up to eight. The word streak is ordinary text under the number, with no glow, and fades away after about five seconds. A miss dims the number, then it fades away. The score line and the sound control fade in over three seconds once two answers are right. The first momentum ring starts faint and gray, brightens, grows a slow pulse, then a sawtooth, then a glow, and only then does the second ring begin the same path. The third and fourth rings use a sine wave instead of the sawtooth. The fifth is a plain circle with small branches on the edge.
 
 ## Music
 

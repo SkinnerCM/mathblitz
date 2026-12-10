@@ -74,10 +74,6 @@ body {
 }
 
 #mute {
-  display: none;
-}
-
-body.is-awake #mute {
   display: block;
   position: fixed;
   top: max(12px, env(safe-area-inset-top));
@@ -91,8 +87,15 @@ body.is-awake #mute {
   font: inherit;
   font-size: 13px;
   letter-spacing: 0.04em;
-  opacity: 0.55;
+  opacity: 0;
+  pointer-events: none;
   cursor: pointer;
+  transition: none;
+}
+
+body.is-awake #mute {
+  opacity: 0.55;
+  pointer-events: auto;
 }
 
 .terminal {
@@ -113,7 +116,6 @@ body.is-awake #mute {
 }
 
 .term-bar,
-.status,
 .choices {
   display: none;
 }
@@ -150,11 +152,6 @@ body.is-awake #mute {
 }
 
 .status {
-  color: var(--accent);
-  margin-bottom: 8px;
-}
-
-body.is-awake:not(.is-centered) .status {
   display: block;
   position: fixed;
   top: max(12px, env(safe-area-inset-top));
@@ -162,8 +159,574 @@ body.is-awake:not(.is-centered) .status {
   z-index: 5;
   margin: 0;
   color: var(--dim);
-  opacity: 0.72;
+  opacity: 0;
   pointer-events: none;
+  transition: none;
+}
+
+html.hud-live #mute,
+html.hud-live .status {
+  transition: opacity 3s linear;
+}
+
+body.is-awake:not(.is-centered) .status {
+  opacity: 0.72;
+}
+
+/* Black digits under the score line. The fill is #000, so the number is
+   visible only by its heat glow: dark red, bright red, orange, yellow,
+   yellowish-white, white at 100, bluish-white at 120. Hidden until 15. */
+
+@property --streak-hole {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+.streak-lens-def {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+.streak {
+  position: fixed;
+  top: calc(max(12px, env(safe-area-inset-top)) + 2.15rem);
+  left: max(14px, env(safe-area-inset-left));
+  right: auto;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin: 0;
+  padding: 0;
+  pointer-events: none;
+  user-select: none;
+  background: none;
+  border: 0;
+}
+
+.streak.is-quiet {
+  display: none;
+}
+
+.streak-count {
+  position: relative;
+  z-index: 1;
+  color: #000;
+  font-size: 5.2rem;
+  font-weight: 800;
+  line-height: 0.85;
+  letter-spacing: 0.02em;
+  opacity: 0;
+  background: none;
+  -webkit-text-stroke: 0;
+  text-shadow:
+    0 0 8px rgb(var(--streak-rgb, 150 28 34) / 0.95),
+    0 0 16px rgb(var(--streak-rgb, 150 28 34) / 0.8),
+    0 0 var(--streak-glow, 18px) rgb(var(--streak-rgb, 150 28 34) / 0.7);
+  transition: opacity 2s linear;
+}
+
+.streak.is-on .streak-count {
+  opacity: 1;
+}
+
+.streak.is-dim .streak-count {
+  opacity: 0.22;
+  transition: opacity 0.35s ease;
+}
+
+.streak.is-leaving .streak-count {
+  opacity: 0;
+  transition: opacity 0.7s ease;
+}
+
+.streak-smoke {
+  position: absolute;
+  top: 0.4em;
+  z-index: 0;
+  width: calc(1.75em + var(--streak-smoke, 0) * 1.7em + var(--streak-wind, 0) * 3.4em);
+  height: calc(0.95em + var(--streak-smoke, 0) * 0.5em + var(--streak-wind, 0) * 2.2em);
+  left: calc(var(--streak-wind, 0) * -1.4em);
+  transform: translate(0, -30%);
+  pointer-events: none;
+  opacity: calc(var(--streak-smoke, 0) * 0.92);
+  border-radius: 50%;
+  /* Soft ellipse so the wash cannot harden into a blurred rectangle, and the
+     mass sits on the digits instead of climbing into the score line. */
+  mask-image: radial-gradient(ellipse 78% 70% at 46% 50%, #000 0%, transparent calc(54% + var(--streak-wind, 0) * 28%));
+  -webkit-mask-image: radial-gradient(ellipse 78% 70% at 46% 50%, #000 0%, transparent calc(54% + var(--streak-wind, 0) * 28%));
+}
+
+.streak-smoke::before,
+.streak-smoke::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  filter: blur(calc(5px + var(--streak-smoke, 0) * 7px));
+  background:
+    radial-gradient(circle at 18% 58%, rgb(var(--streak-rgb, 150 28 34) / 0.85) 0 7%, transparent 16%),
+    radial-gradient(circle at 78% 46%, rgb(var(--streak-rgb, 150 28 34) / 0.7) 0 6%, transparent 15%),
+    radial-gradient(circle at 46% 78%, rgb(var(--streak-rgb, 150 28 34) / 0.65) 0 8%, transparent 18%),
+    radial-gradient(circle at 62% 28%, rgb(var(--streak-rgb, 150 28 34) / 0.4) 0 5%, transparent 12%),
+    radial-gradient(circle at 30% 36%, rgb(var(--streak-rgb, 150 28 34) / 0.45) 0 5%, transparent 13%),
+    radial-gradient(circle at 88% 72%, rgb(var(--streak-rgb, 150 28 34) / 0.35) 0 4%, transparent 11%);
+  animation: streak-swirl max(4.5s, calc(13s - var(--streak-smoke, 0) * 7s - var(--streak-wind, 0) * 4s)) linear infinite;
+}
+
+.streak-smoke::after {
+  background:
+    radial-gradient(circle at 70% 70%, rgb(var(--streak-rgb, 150 28 34) / 0.75) 0 6%, transparent 15%),
+    radial-gradient(circle at 24% 42%, rgb(var(--streak-rgb, 150 28 34) / 0.6) 0 7%, transparent 16%),
+    radial-gradient(circle at 52% 18%, rgb(var(--streak-rgb, 150 28 34) / 0.32) 0 4%, transparent 11%),
+    radial-gradient(circle at 40% 64%, rgb(var(--streak-rgb, 150 28 34) / 0.5) 0 5%, transparent 14%),
+    radial-gradient(circle at 84% 34%, rgb(var(--streak-rgb, 150 28 34) / 0.4) 0 5%, transparent 12%);
+  animation-name: streak-swirl-back;
+  animation-duration: max(5s, calc(17s - var(--streak-smoke, 0) * 8s - var(--streak-wind, 0) * 5s));
+}
+
+.streak-word {
+  position: relative;
+  z-index: 1;
+  margin-top: 0.15rem;
+  color: var(--fg);
+  font-size: 1rem;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+  opacity: 0;
+  background: none;
+  -webkit-text-stroke: 0;
+  text-shadow: none;
+  transition: opacity 2s linear;
+}
+
+.streak.is-on .streak-word {
+  opacity: 1;
+}
+
+.streak.is-dim:not(.is-word-gone) .streak-word {
+  opacity: 0.35;
+  transition: opacity 0.35s ease;
+}
+
+.streak.is-word-gone .streak-word,
+.streak.is-leaving .streak-word {
+  opacity: 0;
+  transition: opacity 2s ease;
+}
+
+.streak.is-arc .streak-count {
+  text-shadow:
+    0 0 calc(8px * (1 - var(--cosmos-hole, 0))) rgb(var(--streak-rgb, 255 255 255) / calc(0.95 * (1 - var(--cosmos-hole, 0)))),
+    0 0 calc(20px * (1 - var(--cosmos-collapse, 0) * 0.75)) rgb(var(--streak-rgb, 255 255 255) / calc(0.85 * (1 - var(--cosmos-hole, 0)))),
+    0 0 calc(var(--streak-glow, 48px) * (1 - var(--cosmos-collapse, 0) * 0.82)) rgb(var(--streak-rgb, 255 255 255) / calc(0.55 * (1 - var(--cosmos-hole, 0) * 0.92))),
+    0 0 2px rgb(255 255 255 / calc(var(--cosmos-hole, 0) * 0.95)),
+    0 0 calc(5px + var(--cosmos-disk, 0) * 8px) rgb(var(--streak-rgb, 204 228 255) / calc(var(--cosmos-hole, 0) * 0.8));
+  animation: streak-breathe 1.8s ease-in-out infinite;
+}
+
+/* Effects share the streak origin. The box is only a safety margin: the
+   radial mask is already clear before the rectangle, on every side. */
+.streak-fx {
+  position: absolute;
+  left: -2.6em;
+  top: -2.4em;
+  width: 7.2em;
+  height: 5.2em;
+  overflow: hidden;
+  pointer-events: none;
+  mask-image: radial-gradient(ellipse 28% 34% at 49% 54%, #000 0%, #000 28%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 28% 34% at 49% 54%, #000 0%, #000 28%, transparent 100%);
+  mask-mode: alpha;
+  mask-repeat: no-repeat;
+  -webkit-mask-repeat: no-repeat;
+}
+
+.streak-fx-shift {
+  position: absolute;
+  left: 2.6em;
+  top: 2.4em;
+  width: 0;
+  height: 0;
+}
+
+.streak-sky,
+.streak-corona,
+.streak-arcs,
+.streak-petals,
+.streak-wave,
+.streak-disk,
+.streak-jets,
+.streak-plasma {
+  filter: hue-rotate(calc(var(--cosmos-hue, 0) * 1deg));
+}
+
+.streak-sky {
+  position: absolute;
+  left: -0.2em;
+  top: -0.8em;
+  width: 3.4em;
+  height: 2.4em;
+  pointer-events: none;
+}
+
+.streak-sky i {
+  position: absolute;
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: #f4f7ff;
+  box-shadow: 0 0 3px #fff;
+  opacity: 0;
+}
+
+.streak-sky i:nth-child(1) { left: 8%; top: 20%; }
+.streak-sky i:nth-child(2) { left: 28%; top: 70%; }
+.streak-sky i:nth-child(3) { left: 46%; top: 12%; }
+.streak-sky i:nth-child(4) { left: 62%; top: 58%; }
+.streak-sky i:nth-child(5) { left: 74%; top: 28%; }
+.streak-sky i:nth-child(6) { left: 88%; top: 76%; }
+.streak-sky i:nth-child(7) { left: 18%; top: 40%; }
+.streak-sky i:nth-child(8) { left: 94%; top: 46%; }
+
+.streak-corona,
+.streak-arcs,
+.streak-wave,
+.streak-disk,
+.streak-jets {
+  position: absolute;
+  pointer-events: none;
+}
+
+.streak-corona {
+  left: -0.45em;
+  top: -0.2em;
+  width: 2.5em;
+  height: 1.7em;
+  border-radius: 50%;
+  opacity: calc(var(--cosmos-corona, 0) * 0.9);
+  background: radial-gradient(ellipse at 50% 50%, transparent 40%, rgb(var(--streak-rgb, 204 228 255) / 0.7) 54%, transparent 70%);
+  transform: scale(calc(1 + var(--cosmos-expand, 0) * 0.55 - var(--cosmos-collapse, 0) * 0.25));
+}
+
+.streak-arcs {
+  left: -0.3em;
+  top: -0.15em;
+  width: 2.2em;
+  height: 1.6em;
+  opacity: calc(var(--cosmos-plasma, 0) * 0.35 + var(--cosmos-expand, 0) * 0.65);
+  animation: streak-orbit calc(9s / var(--cosmos-spin, 1)) linear infinite;
+}
+
+.streak-arcs i {
+  position: absolute;
+  left: 18%;
+  top: 8%;
+  width: 64%;
+  height: 64%;
+  border-radius: 50%;
+  border-top: 2px solid rgb(var(--streak-rgb, 204 228 255) / 0.85);
+  border-left: 1px solid transparent;
+  filter: blur(1.8px);
+}
+
+.streak-arcs i:nth-child(2) { transform: rotate(90deg) scale(0.82); }
+.streak-arcs i:nth-child(3) { transform: rotate(180deg) scale(1.08); }
+.streak-arcs i:nth-child(4) { transform: rotate(270deg) scale(0.7); }
+
+.streak-petals {
+  position: absolute;
+  left: 0.15em;
+  top: -0.05em;
+  width: 1.7em;
+  height: 1.7em;
+  pointer-events: none;
+}
+
+.streak-petals i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 2px;
+  height: calc(0.35em + var(--arm, 0.6) * 0.55em);
+  margin-left: -1px;
+  border-radius: 2px;
+  background: linear-gradient(rgb(var(--streak-rgb, 204 228 255) / 0), rgb(var(--streak-rgb, 204 228 255) / 0.9));
+  transform-origin: center top;
+  opacity: 0;
+}
+
+.streak.is-kind-cross .streak-disk::after {
+  content: "";
+  position: absolute;
+  inset: -8%;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 50% 50%, transparent 52%, rgb(var(--streak-rgb, 204 228 255) / 0.45) 68%, transparent 86%);
+  transform: rotate(72deg) scaleX(0.55);
+}
+
+.streak.is-kind-binary .streak-disk {
+  box-shadow:
+    0.62em 0.08em 0 -2px rgb(var(--streak-rgb, 204 228 255) / 0.75),
+    0 0 12px rgb(var(--streak-rgb, 204 228 255) / 0.45);
+}
+
+.streak.is-kind-shells .streak-corona {
+  box-shadow:
+    0 0 14px 0.2em rgb(var(--streak-rgb, 204 228 255) / 0.28),
+    0 0 22px 0.48em rgb(var(--streak-rgb, 204 228 255) / 0.16);
+}
+
+.streak.is-kind-spiral .streak-petals i {
+  width: 3px;
+  height: calc(0.7em + var(--arm, 0.6) * 0.8em);
+  border-radius: 40% 60% 50% 50%;
+}
+
+.streak.is-pattern-fan .streak-plasma span { --r-push: 1.65em; }
+.streak.is-pattern-ring .streak-plasma span { --r-push: 1.25em; }
+.streak.is-pattern-spokes .streak-plasma span { --r-push: 2.05em; }
+.streak.is-pattern-drift .streak-plasma span { --r-push: 1.5em; }
+.streak.is-pattern-braid .streak-plasma span { --r-push: 1.85em; }
+
+.streak-wave {
+  left: 0.15em;
+  top: 0.05em;
+  width: 1.15em;
+  height: 1.15em;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 50% 50%, transparent 55%, rgb(var(--streak-rgb, 204 228 255) / 0.55) 72%, transparent 90%);
+  opacity: 0;
+}
+
+.streak.is-expand .streak-wave,
+.streak.is-rebirth .streak-wave {
+  animation: streak-wave 4.4s ease-out infinite;
+}
+
+.streak-disk {
+  /* Soft elliptical wash. No stroke. */
+  left: -0.15em;
+  top: 0.22em;
+  width: 2.35em;
+  height: 0.78em;
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse at 50% 50%,
+    transparent 22%,
+    rgb(var(--streak-rgb, 204 228 255) / 0.08) 42%,
+    rgb(var(--streak-rgb, 204 228 255) / 0.34) 64%,
+    rgb(var(--streak-rgb, 204 228 255) / 0.1) 82%,
+    transparent 100%
+  );
+  box-shadow: 0 0 16px rgb(var(--streak-rgb, 204 228 255) / calc(var(--cosmos-disk, 0) * 0.45));
+  opacity: var(--cosmos-disk, 0);
+  transform: rotateX(68deg) scale(calc(1 - var(--cosmos-warp, 0) * 0.45));
+  animation: streak-spin calc(3.4s / var(--cosmos-spin, 1)) linear infinite;
+}
+
+.streak-jets {
+  left: 0.72em;
+  top: -0.85em;
+  width: 3px;
+  height: 2.7em;
+  opacity: calc(var(--cosmos-jets, 0) * 0.95);
+}
+
+.streak-jets i {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 46%;
+  background: linear-gradient(rgb(var(--streak-rgb, 204 228 255) / 0), rgb(var(--streak-rgb, 204 228 255) / 0.95), rgb(var(--streak-rgb, 204 228 255) / 0));
+  animation: streak-jet 3.6s ease-in-out infinite;
+}
+
+.streak-jets i:nth-child(2) {
+  top: 54%;
+  animation-delay: 0.15s;
+}
+
+.streak-plasma {
+  display: none;
+}
+
+.streak.is-arc .streak-plasma {
+  display: block;
+  position: absolute;
+  left: 50%;
+  top: 0.38em;
+  z-index: 2;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.streak.is-arc .streak-plasma span {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 2px;
+  height: 2px;
+  margin: -1px 0 0 -1px;
+  border-radius: 50%;
+  background: #e7f7ff;
+  box-shadow: 0 0 2px #7ec8ff;
+  --r-push: calc(var(--r1, 2em) + var(--streak-wind, 0) * 1.6em);
+  animation: electron-loop calc(var(--p-base, 3.4s) * (1 - var(--streak-wind, 0) * 0.42)) linear infinite;
+  opacity: 0;
+}
+
+.streak.is-arc .streak-plasma span:nth-child(1) { --a0: 18deg; --r0: 0.62em; --r1: 1.85em; --turn: 1; --p-base: 3.2s; }
+.streak.is-arc .streak-plasma span:nth-child(2) { --a0: 54deg; --r0: 0.7em; --r1: 2.05em; --turn: -1; --p-base: 3.6s; animation-delay: 0.35s; }
+.streak.is-arc .streak-plasma span:nth-child(3) { --a0: 90deg; --r0: 0.58em; --r1: 1.75em; --turn: 1; --p-base: 2.9s; animation-delay: 0.8s; }
+.streak.is-arc .streak-plasma span:nth-child(4) { --a0: 126deg; --r0: 0.74em; --r1: 2.15em; --turn: -1; --p-base: 3.8s; animation-delay: 0.15s; }
+.streak.is-arc .streak-plasma span:nth-child(5) { --a0: 162deg; --r0: 0.64em; --r1: 1.95em; --turn: 1; --p-base: 3.3s; animation-delay: 1.2s; }
+.streak.is-arc .streak-plasma span:nth-child(6) { --a0: 198deg; --r0: 0.78em; --r1: 2.2em; --turn: -1; --p-base: 3.5s; animation-delay: 0.6s; }
+.streak.is-arc .streak-plasma span:nth-child(7) { --a0: 234deg; --r0: 0.6em; --r1: 1.8em; --turn: 1; --p-base: 3s; animation-delay: 1.55s; }
+.streak.is-arc .streak-plasma span:nth-child(8) { --a0: 270deg; --r0: 0.72em; --r1: 2.1em; --turn: -1; --p-base: 3.7s; animation-delay: 1s; }
+.streak.is-arc .streak-plasma span:nth-child(9) { --a0: 306deg; --r0: 0.66em; --r1: 1.9em; --turn: 1; --p-base: 3.15s; animation-delay: 0.45s; }
+.streak.is-arc .streak-plasma span:nth-child(10) { --a0: 342deg; --r0: 0.8em; --r1: 2.25em; --turn: -1; --p-base: 3.9s; animation-delay: 1.35s; }
+
+.streak.is-arc.is-inflow .streak-plasma span,
+.streak.is-arc.is-hole .streak-plasma span {
+  animation-name: electron-fall;
+  animation-duration: 2.2s;
+}
+
+@keyframes streak-breathe {
+  0%,
+  100% {
+    filter: brightness(1);
+  }
+  50% {
+    filter: brightness(1.2);
+  }
+}
+
+@keyframes streak-swirl {
+  0% { transform: rotate(0deg) translate(0, 0) scale(1); }
+  25% { transform: rotate(90deg) translate(8%, -6%) scale(1.08); }
+  50% { transform: rotate(180deg) translate(-2%, 7%) scale(0.94); }
+  75% { transform: rotate(270deg) translate(-8%, -3%) scale(1.1); }
+  100% { transform: rotate(360deg) translate(0, 0) scale(1); }
+}
+
+@keyframes streak-swirl-back {
+  0% { transform: rotate(0deg) translate(0, 0) scale(1.05); }
+  33% { transform: rotate(-120deg) translate(-9%, 5%) scale(0.92); }
+  66% { transform: rotate(-240deg) translate(7%, 8%) scale(1.12); }
+  100% { transform: rotate(-360deg) translate(0, 0) scale(1.05); }
+}
+
+@keyframes electron-loop {
+  0% {
+    transform: rotate(var(--a0)) translateX(var(--r0, 0.65em));
+    opacity: 0;
+  }
+  8% { opacity: 0.95; }
+  20% {
+    transform: rotate(calc(var(--a0) + 96deg * var(--turn, 1))) translateX(calc(var(--r0, 0.65em) + (var(--r-push, var(--r1, 2em)) - var(--r0, 0.65em)) * 0.2));
+  }
+  40% {
+    transform: rotate(calc(var(--a0) + 192deg * var(--turn, 1))) translateX(calc(var(--r0, 0.65em) + (var(--r-push, var(--r1, 2em)) - var(--r0, 0.65em)) * 0.4));
+  }
+  60% {
+    transform: rotate(calc(var(--a0) + 288deg * var(--turn, 1))) translateX(calc(var(--r0, 0.65em) + (var(--r-push, var(--r1, 2em)) - var(--r0, 0.65em)) * 0.6));
+  }
+  80% {
+    transform: rotate(calc(var(--a0) + 384deg * var(--turn, 1))) translateX(calc(var(--r0, 0.65em) + (var(--r-push, var(--r1, 2em)) - var(--r0, 0.65em)) * 0.8));
+    opacity: 0.5;
+  }
+  100% {
+    transform: rotate(calc(var(--a0) + 480deg * var(--turn, 1))) translateX(var(--r-push, var(--r1, 2em)));
+    opacity: 0;
+  }
+}
+
+@keyframes streak-spin {
+  from { transform: rotateX(68deg) rotate(0turn) scale(calc(1 - var(--cosmos-warp, 0) * 0.45)); }
+  to { transform: rotateX(68deg) rotate(1turn) scale(calc(1 - var(--cosmos-warp, 0) * 0.45)); }
+}
+
+@keyframes streak-orbit {
+  from { transform: rotate(0turn); }
+  to { transform: rotate(1turn); }
+}
+
+@keyframes streak-wave {
+  0% { transform: scale(0.35); opacity: 0.75; }
+  100% { transform: scale(2.3); opacity: 0; }
+}
+
+@keyframes streak-jet {
+  0%, 68%, 100% { transform: scaleY(0.25); opacity: 0.15; }
+  76% { transform: scaleY(1); opacity: 1; }
+  86% { transform: scaleY(0.35); opacity: 0.1; }
+}
+
+@keyframes electron-fall {
+  0% {
+    transform: rotate(var(--a0)) translateX(var(--r-push, 2em));
+    opacity: 0;
+  }
+  12% { opacity: 0.9; }
+  25% {
+    transform: rotate(calc(var(--a0) + 90deg * var(--turn, 1))) translateX(calc(var(--r-push, 2em) * 0.72));
+  }
+  50% {
+    transform: rotate(calc(var(--a0) + 180deg * var(--turn, 1))) translateX(calc(var(--r-push, 2em) * 0.46));
+  }
+  75% {
+    transform: rotate(calc(var(--a0) + 280deg * var(--turn, 1))) translateX(calc(var(--r-push, 2em) * 0.22));
+    opacity: 0.65;
+  }
+  100% {
+    transform: rotate(calc(var(--a0) + 400deg * var(--turn, 1))) translateX(0.12em);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .streak-count,
+  .streak-word,
+  .streak-smoke,
+  .streak-smoke::before,
+  .streak-smoke::after,
+  .streak.is-arc,
+  .streak.is-arc .streak-plasma,
+  .streak.is-arc .streak-plasma span,
+  .streak.is-hole,
+  .streak.is-hole .streak-count,
+  .streak-arcs,
+  .streak-disk,
+  .streak-jets i,
+  .streak-wave,
+  .streak.is-expand .streak-wave,
+  .streak.is-rebirth .streak-wave {
+    animation: none;
+    transition: none;
+  }
+
+  .streak.is-hole,
+  .streak {
+    filter: none;
+  }
+
+  .streak.is-arc .streak-plasma,
+  .streak.is-arc .streak-plasma span {
+    opacity: 0;
+  }
+
+  html.hud-live #mute,
+  html.hud-live .status,
+  #mute,
+  .status {
+    transition: none;
+  }
 }
 
 .scroll {
@@ -955,18 +1518,12 @@ body.is-centered .composer > input:focus-visible {
 }
 
 body.is-awake.is-centered .status {
-  display: block;
-  position: fixed;
-  top: max(12px, env(safe-area-inset-top));
-  left: max(14px, env(safe-area-inset-left));
   z-index: 7;
-  margin: 0;
   font-family: var(--sans);
   font-size: 13px;
   letter-spacing: 0.04em;
   color: #d5e4f5;
   opacity: 0.8;
-  pointer-events: none;
   text-shadow: 0 1px 8px rgba(0, 0, 0, 0.85);
 }
 
@@ -1296,8 +1853,8 @@ body.is-secret .composer {
 }
 
 @keyframes score-tick {
-  0% { opacity: 1; }
-  100% { opacity: 0.8; }
+  0% { filter: brightness(1.65); }
+  100% { filter: brightness(1); }
 }
 
 body.is-centered.is-right .log,
@@ -1388,13 +1945,20 @@ body.is-singularity #test-tag {
 /* A transform makes fixed HUD a grid item in the center column, so it jumps.
    Drop the column and pin it to the same screen corner, then the scale carries it in. */
 body.is-singularity.is-awake .status,
-body.is-singularity.is-awake #mute {
+body.is-singularity.is-awake #mute,
+body.is-singularity .streak {
   position: absolute;
   grid-column: auto;
   grid-row: auto;
   width: max-content;
   margin: 0;
   bottom: auto;
+}
+
+body.is-singularity .streak {
+  left: max(14px, env(safe-area-inset-left));
+  right: auto;
+  top: calc(max(12px, env(safe-area-inset-top)) + 2.15rem);
 }
 
 body.is-singularity.is-awake .status {
