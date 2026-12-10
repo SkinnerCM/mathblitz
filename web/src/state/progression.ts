@@ -38,6 +38,13 @@ const TOPIC_BASE: readonly Omit<Tier, "minScore">[] = [
   { id: "vector-calculus", level: 12, title: "Vector Calculus", summary: "Normals, divergence, curl, and line integrals." },
   { id: "differential-equations", level: 13, title: "Differential Equations", summary: "First-order ODEs, characteristic roots, and slope fields." },
   { id: "probability", level: 14, title: "Probability", summary: "Counting, conditional probability, and expectation." },
+  { id: "intermediate-linear-algebra", level: 15, title: "Intermediate Linear Algebra", summary: "Orthogonal complements, Gram-Schmidt, rank-nullity, and the spectral theorem." },
+  { id: "convex-optimization", level: 16, title: "Convex Optimization", summary: "Convexity, gradient steps, and simple constraints." },
+  { id: "statistics", level: 17, title: "Statistics", summary: "Standard errors, intervals, and hypothesis tests." },
+  { id: "tensors", level: 18, title: "Tensors", summary: "Order, outer products, contraction, and Kronecker products." },
+  { id: "matrix-calculus", level: 19, title: "Matrix Calculus", summary: "Gradients, Jacobians, and derivatives of det and trace." },
+  { id: "point-set-topology", level: 20, title: "Point-set Topology", summary: "Open sets, continuity, connectedness, and compactness." },
+  { id: "abstract-algebra-groups", level: 21, title: "Abstract Algebra: Groups", summary: "Cayley tables, orders, cosets, and small symmetric groups." },
 ];
 
 /** Arithmetic stays at 100. Each later topic is worth double the one before it. */

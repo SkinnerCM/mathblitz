@@ -147,7 +147,7 @@ function damping(rng: Rng): Problem {
         { token: "under", label: "underdamped", aliases: ["underdamped"], letter: "u" },
       ],
     },
-    tex: `${equation}\n{\\small \\text{overdamped (o)} \\quad \\text{or} \\quad \\text{critically damped (c)} \\quad \\text{or} \\quad \\text{underdamped (u)}?}`,
+    tex: `${equation}\n\\text{overdamped (o),}\n\\text{critically damped (c),}\n\\text{or underdamped (u)?}`,
     visual: spring(),
   });
 }

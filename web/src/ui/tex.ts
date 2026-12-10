@@ -14,12 +14,53 @@ export function loadKatex(): Promise<void> {
   return loading;
 }
 
+function formulaOf(row: HTMLElement): HTMLElement | null {
+  const formula = row.querySelector(".katex-html");
+  return formula instanceof HTMLElement ? formula : null;
+}
+
+/**
+ * Width of the painted formula. KaTeX splits one line into several `.katex-base`
+ * chunks, and `.katex-html` is a block, so its scrollWidth can stay at the column
+ * while the chunks still stick out the side.
+ */
+function inkWidth(formula: HTMLElement): number {
+  const bases = [...formula.querySelectorAll<HTMLElement>(".katex-base")];
+  let sum = 0;
+  for (const base of bases) sum += base.getBoundingClientRect().width;
+  return Math.max(formula.scrollWidth, Math.ceil(sum));
+}
+
+/** Shrink one row until its formula fits the column. Problems never scroll sideways. */
+function shrinkToWidth(row: HTMLElement): void {
+  const formula = formulaOf(row);
+  if (!formula) return;
+  const available = row.clientWidth;
+  if (available < 8) return;
+  let size = parseFloat(getComputedStyle(row).fontSize);
+  if (!Number.isFinite(size) || size <= 0) return;
+  for (let pass = 0; pass < 8; pass += 1) {
+    const needed = inkWidth(formula);
+    if (needed <= available + 1) return;
+    const scaled = size * ((available - 1) / needed);
+    // A stale layout read repeats the same width. Step down anyway.
+    size = scaled < size - 0.25 ? scaled : size * 0.92;
+    if (size < 10) {
+      row.style.fontSize = "10px";
+      return;
+    }
+    row.style.fontSize = `${size}px`;
+    void row.offsetWidth;
+  }
+}
+
 function fitMath(host: HTMLElement): void {
-  const inner = host.querySelector(".katex-html");
-  if (!(inner instanceof HTMLElement)) return;
-  const available = Math.max(48, window.innerWidth * 0.9);
-  const needed = inner.scrollWidth;
-  if (needed > available) host.style.fontSize = `${available / needed}em`;
+  host.style.fontSize = "";
+  shrinkToWidth(host);
+  // The question-mark gap is applied after the first measure, so check once more.
+  openEqualsQuestion(host);
+  shrinkToWidth(host);
+  openEqualsQuestion(host);
 }
 
 /**
@@ -52,7 +93,6 @@ function fitBlock(host: HTMLElement): void {
   const block = host.closest(".log");
   if (!(block instanceof HTMLElement) || !document.querySelector("canvas.live-canvas")) {
     fitMath(host);
-    openEqualsQuestion(host);
     return;
   }
   const rows = [...block.querySelectorAll<HTMLElement>(".math")];
@@ -62,25 +102,36 @@ function fitBlock(host: HTMLElement): void {
   const scale = box.bottom > limit && box.height > 8
     ? Math.max(0.42, (limit - box.top) / box.height)
     : 1;
-  const widthCap = window.innerWidth * 0.9;
   for (const row of rows) {
     const size = parseFloat(getComputedStyle(row).fontSize) * scale;
     row.style.fontSize = `${size}px`;
-    const inner = row.querySelector(".katex-html");
-    if (inner instanceof HTMLElement && inner.scrollWidth > widthCap) {
-      row.style.fontSize = `${size * (widthCap / inner.scrollWidth)}px`;
-    }
+    shrinkToWidth(row);
   }
   openEqualsQuestion(host);
+  for (const row of rows) shrinkToWidth(row);
+  openEqualsQuestion(host);
+}
+
+function refitVisible(): void {
+  const rows = [...document.querySelectorAll<HTMLElement>(".log .math")];
+  const first = rows[0];
+  if (!first) return;
+  if (document.querySelector("canvas.live-canvas")) {
+    fitBlock(first);
+    return;
+  }
+  for (const row of rows) fitMath(row);
 }
 
 let watching = false;
 function watchFit(): void {
   if (watching) return;
   watching = true;
-  window.addEventListener("resize", () => {
-    const first = document.querySelector(".log .math");
-    if (first instanceof HTMLElement) fitBlock(first);
+  window.addEventListener("resize", refitVisible);
+  // The first measure often runs on fallback metrics. Real KaTeX fonts load
+  // afterward and the line grows past the clip. Measure again when they arrive.
+  document.fonts.addEventListener("loadingdone", () => {
+    requestAnimationFrame(refitVisible);
   });
 }
 
@@ -101,5 +152,13 @@ export function mountMath(host: HTMLElement, latex: string): void {
     });
     watchFit();
     fitBlock(host);
+    void document.fonts.ready.then(() => {
+      if (!host.isConnected || host.dataset.tex !== token) return;
+      requestAnimationFrame(() => {
+        if (!host.isConnected || host.dataset.tex !== token) return;
+        if (document.querySelector("canvas.live-canvas")) fitBlock(host);
+        else fitMath(host);
+      });
+    });
   });
 }
