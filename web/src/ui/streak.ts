@@ -114,6 +114,38 @@ export function currentStreak(): number {
   return streak;
 }
 
+/** 0 is black and 1 is white. Channels are the painted "r g b" triple. */
+export function channelLuminance(channels: string): number {
+  const [r, g, b] = channels.trim().split(/\s+/).map(Number);
+  if (![r, g, b].every((channel) => Number.isFinite(channel))) return 0;
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+}
+
+/** White and bluish-white. Yellow and orange stay dark enough for the platinum answer ink. */
+export const LIGHT_WASH_LUMINANCE = 0.85;
+
+export interface InkBox {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** True when a near-white streak wash crosses the answer field. */
+export function lightWashCovers(luminance: number, wash: readonly InkBox[], answer: InkBox, pad: number): boolean {
+  if (!(luminance >= LIGHT_WASH_LUMINANCE) || !(pad >= 0)) return false;
+  if (answer.right <= answer.left || answer.bottom <= answer.top) return false;
+  return wash.some(
+    (box) =>
+      box.right > box.left &&
+      box.bottom > box.top &&
+      box.left - pad < answer.right &&
+      box.right + pad > answer.left &&
+      box.top - pad < answer.bottom &&
+      box.bottom + pad > answer.top,
+  );
+}
+
 /** Developer preview. The next answer continues from this count. It is not saved. */
 export function seekStreak(value: number): number {
   const n = Number.isFinite(value) ? value : 0;

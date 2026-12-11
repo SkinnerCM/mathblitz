@@ -180,9 +180,30 @@ body.is-awake:not(.is-centered) .status {
   opacity: 0.72;
 }
 
-/* Black digits under the score line. The fill is #000, so the number is
-   visible only by its heat glow: dark red, bright red, orange, yellow,
-   yellowish-white, white at 100, bluish-white at 120. Hidden until 15. */
+/* Back on the menu, the score line, the streak digits, and the smoke leave.
+   The gyroscope in the background stays. */
+body:has(#scroll[data-mode="menu"]) .status,
+body.is-awake:not(.is-centered):has(#scroll[data-mode="menu"]) .status {
+  opacity: 0;
+}
+
+body:has(#scroll[data-mode="menu"]) .streak .streak-count,
+body:has(#scroll[data-mode="menu"]) .streak .streak-word,
+body:has(#scroll[data-mode="menu"]) .streak.is-on .streak-count,
+body:has(#scroll[data-mode="menu"]) .streak.is-on .streak-word {
+  opacity: 0;
+  transition: opacity 0.15s linear;
+}
+
+body:has(#scroll[data-mode="menu"]) .streak .streak-smoke,
+body:has(#scroll[data-mode="menu"]) .streak.is-on .streak-smoke {
+  opacity: 0;
+  transition: opacity 0.15s linear;
+}
+
+/* Black digits. The heat is only the glow around them: dark red, bright red,
+   orange, yellow, yellowish-white, white at 100, bluish-white at 120.
+   Hidden until 15. */
 
 @property --streak-hole {
   syntax: "<number>";
@@ -229,7 +250,7 @@ body.is-awake:not(.is-centered) .status {
   position: relative;
   z-index: 1;
   color: #000;
-  font-size: 5.2rem;
+  font-size: 4.68rem;
   font-weight: 800;
   line-height: 0.85;
   letter-spacing: 0.02em;
@@ -257,47 +278,58 @@ body.is-awake:not(.is-centered) .status {
   transition: opacity 0.7s ease;
 }
 
+/* Fixed pixels, not em. The streak font grows on every answer, and an em-sized
+   canvas would clear and replay. JS parks this box on the digits. */
 .streak-smoke {
   position: absolute;
-  top: 0.4em;
   z-index: 0;
-  width: calc(1.75em + var(--streak-smoke, 0) * 1.7em + var(--streak-wind, 0) * 3.4em);
-  height: calc(0.95em + var(--streak-smoke, 0) * 0.5em + var(--streak-wind, 0) * 2.2em);
-  left: calc(var(--streak-wind, 0) * -1.4em);
-  transform: translate(0, -30%);
+  left: 0;
+  top: 0;
+  width: 520px;
+  height: 360px;
   pointer-events: none;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  filter: none;
+  mask-image: none;
+  -webkit-mask-image: none;
+  opacity: 0;
+  transition: opacity 2s linear;
+}
+
+.streak.is-on .streak-smoke {
+  opacity: 1;
+}
+
+/* Same handoff as the deployed page: the cloud is gone by the time the
+   corona, electrons, disk, and jets take over. */
+.streak.is-on.is-arc .streak-smoke {
   opacity: calc(var(--streak-smoke, 0) * 0.92);
-  border-radius: 50%;
-  background: transparent;
-  /* No mask and no blur filter here. A masked, blurred rectangle composites as a
-     solid black slab, and the digit glow dies on its edge. */
 }
 
-.streak-smoke::before,
-.streak-smoke::after {
-  content: "";
+.streak.is-dim .streak-smoke {
+  opacity: 0.22;
+  transition: opacity 0.35s ease;
+}
+
+.streak.is-leaving .streak-smoke {
+  opacity: 0;
+  transition: opacity 0.7s ease;
+}
+
+/* Star field bent around the number. JS parks it on the digits. */
+.streak-lens-field {
   position: absolute;
-  inset: -28%;
-  border-radius: 50%;
-  background:
-    radial-gradient(circle at 18% 58%, rgb(var(--streak-rgb, 150 28 34) / 0.55) 0 4%, transparent 42%),
-    radial-gradient(circle at 78% 46%, rgb(var(--streak-rgb, 150 28 34) / 0.45) 0 4%, transparent 40%),
-    radial-gradient(circle at 46% 78%, rgb(var(--streak-rgb, 150 28 34) / 0.4) 0 5%, transparent 46%),
-    radial-gradient(circle at 62% 28%, rgb(var(--streak-rgb, 150 28 34) / 0.28) 0 3%, transparent 34%),
-    radial-gradient(circle at 30% 36%, rgb(var(--streak-rgb, 150 28 34) / 0.3) 0 3%, transparent 36%),
-    radial-gradient(circle at 88% 72%, rgb(var(--streak-rgb, 150 28 34) / 0.22) 0 3%, transparent 32%);
-  animation: streak-swirl max(4.5s, calc(13s - var(--streak-smoke, 0) * 7s - var(--streak-wind, 0) * 4s)) linear infinite;
-}
-
-.streak-smoke::after {
-  background:
-    radial-gradient(circle at 70% 70%, rgb(var(--streak-rgb, 150 28 34) / 0.48) 0 4%, transparent 42%),
-    radial-gradient(circle at 24% 42%, rgb(var(--streak-rgb, 150 28 34) / 0.4) 0 4%, transparent 44%),
-    radial-gradient(circle at 52% 18%, rgb(var(--streak-rgb, 150 28 34) / 0.22) 0 3%, transparent 32%),
-    radial-gradient(circle at 40% 64%, rgb(var(--streak-rgb, 150 28 34) / 0.32) 0 3%, transparent 38%),
-    radial-gradient(circle at 84% 34%, rgb(var(--streak-rgb, 150 28 34) / 0.26) 0 3%, transparent 34%);
-  animation-name: streak-swirl-back;
-  animation-duration: max(5s, calc(17s - var(--streak-smoke, 0) * 8s - var(--streak-wind, 0) * 5s));
+  z-index: 0;
+  left: 0;
+  top: 0;
+  width: 760px;
+  height: 520px;
+  pointer-events: none;
+  background: none;
+  border: 0;
+  opacity: 0;
 }
 
 .streak-word {
@@ -331,21 +363,10 @@ body.is-awake:not(.is-centered) .status {
   transition: opacity 2s ease;
 }
 
-.streak.is-arc .streak-count {
-  text-shadow:
-    0 0 calc(8px * (1 - var(--cosmos-hole, 0))) rgb(var(--streak-rgb, 255 255 255) / calc(0.95 * (1 - var(--cosmos-hole, 0)))),
-    0 0 calc(20px * (1 - var(--cosmos-collapse, 0) * 0.75)) rgb(var(--streak-rgb, 255 255 255) / calc(0.85 * (1 - var(--cosmos-hole, 0)))),
-    0 0 calc(var(--streak-glow, 48px) * (1 - var(--cosmos-collapse, 0) * 0.82)) rgb(var(--streak-rgb, 255 255 255) / calc(0.55 * (1 - var(--cosmos-hole, 0) * 0.92))),
-    0 0 2px rgb(255 255 255 / calc(var(--cosmos-hole, 0) * 0.95)),
-    0 0 calc(5px + var(--cosmos-disk, 0) * 8px) rgb(var(--streak-rgb, 204 228 255) / calc(var(--cosmos-hole, 0) * 0.8));
-  animation: streak-breathe 1.8s ease-in-out infinite;
-}
-
-/* Effects share the streak origin. The fade is a mask only: overflow would
-   turn this into a black rectangle under the digit glow. White (not black)
-   marks the visible part so a luminance mask cannot paint a black plate. */
+/* Escalation sits above the canvas smoke and under the digits. */
 .streak-fx {
   position: absolute;
+  z-index: 0;
   left: -2.6em;
   top: -2.4em;
   width: 7.2em;
@@ -353,12 +374,8 @@ body.is-awake:not(.is-centered) .status {
   overflow: visible;
   pointer-events: none;
   background: transparent;
-  mask-image: radial-gradient(ellipse 42% 48% at 49% 54%, #fff 0%, #fff 18%, transparent 72%);
-  -webkit-mask-image: radial-gradient(ellipse 42% 48% at 49% 54%, #fff 0%, #fff 18%, transparent 72%);
-  mask-mode: alpha;
-  -webkit-mask-mode: alpha;
-  mask-repeat: no-repeat;
-  -webkit-mask-repeat: no-repeat;
+  mask-image: none;
+  -webkit-mask-image: none;
 }
 
 .streak-fx-shift {
@@ -380,33 +397,10 @@ body.is-awake:not(.is-centered) .status {
   filter: hue-rotate(calc(var(--cosmos-hue, 0) * 1deg));
 }
 
+/* The parked dots were this layer. The lens canvas draws the stars now. */
 .streak-sky {
-  position: absolute;
-  left: -0.2em;
-  top: -0.8em;
-  width: 3.4em;
-  height: 2.4em;
-  pointer-events: none;
+  display: none;
 }
-
-.streak-sky i {
-  position: absolute;
-  width: 2px;
-  height: 2px;
-  border-radius: 50%;
-  background: #f4f7ff;
-  box-shadow: 0 0 3px #fff;
-  opacity: 0;
-}
-
-.streak-sky i:nth-child(1) { left: 8%; top: 20%; }
-.streak-sky i:nth-child(2) { left: 28%; top: 70%; }
-.streak-sky i:nth-child(3) { left: 46%; top: 12%; }
-.streak-sky i:nth-child(4) { left: 62%; top: 58%; }
-.streak-sky i:nth-child(5) { left: 74%; top: 28%; }
-.streak-sky i:nth-child(6) { left: 88%; top: 76%; }
-.streak-sky i:nth-child(7) { left: 18%; top: 40%; }
-.streak-sky i:nth-child(8) { left: 94%; top: 46%; }
 
 .streak-corona,
 .streak-arcs,
@@ -417,41 +411,32 @@ body.is-awake:not(.is-centered) .status {
   pointer-events: none;
 }
 
+/* Stationary wash. The light dies inside the box, so the ellipse has no rim. */
 .streak-corona {
-  left: -0.45em;
-  top: -0.2em;
-  width: 2.5em;
-  height: 1.7em;
+  left: -2.5em;
+  top: -1.7em;
+  width: 6.6em;
+  height: 4.6em;
   border-radius: 50%;
-  opacity: calc(var(--cosmos-corona, 0) * 0.9);
-  background: radial-gradient(ellipse at 50% 50%, transparent 40%, rgb(var(--streak-rgb, 204 228 255) / 0.7) 54%, transparent 70%);
-  transform: scale(calc(1 + var(--cosmos-expand, 0) * 0.55 - var(--cosmos-collapse, 0) * 0.25));
+  opacity: calc(var(--cosmos-corona, 0) * 0.8);
+  background: radial-gradient(
+    ellipse at 50% 50%,
+    rgb(var(--streak-rgb, 204 228 255) / 0.012) 0%,
+    rgb(var(--streak-rgb, 204 228 255) / 0.04) 16%,
+    rgb(var(--streak-rgb, 204 228 255) / 0.062) 34%,
+    rgb(var(--streak-rgb, 204 228 255) / 0.034) 52%,
+    rgb(var(--streak-rgb, 204 228 255) / 0.014) 70%,
+    rgb(var(--streak-rgb, 204 228 255) / 0.004) 86%,
+    transparent 100%
+  );
+  transform: scale(calc((1 + var(--cosmos-expand, 0) * 0.55 - var(--cosmos-collapse, 0) * 0.25) * var(--lens-breath, 1)));
 }
 
+/* The rotating arcs are drawn on the lens canvas as sheared wisps. */
 .streak-arcs {
-  left: -0.3em;
-  top: -0.15em;
-  width: 2.2em;
-  height: 1.6em;
-  opacity: calc(var(--cosmos-plasma, 0) * 0.35 + var(--cosmos-expand, 0) * 0.65);
-  animation: streak-orbit calc(9s / var(--cosmos-spin, 1)) linear infinite;
+  opacity: 0;
+  animation: none;
 }
-
-.streak-arcs i {
-  position: absolute;
-  left: 18%;
-  top: 8%;
-  width: 64%;
-  height: 64%;
-  border-radius: 50%;
-  border-top: 2px solid rgb(var(--streak-rgb, 204 228 255) / 0.85);
-  border-left: 1px solid transparent;
-  filter: blur(1.8px);
-}
-
-.streak-arcs i:nth-child(2) { transform: rotate(90deg) scale(0.82); }
-.streak-arcs i:nth-child(3) { transform: rotate(180deg) scale(1.08); }
-.streak-arcs i:nth-child(4) { transform: rotate(270deg) scale(0.7); }
 
 .streak-petals {
   position: absolute;
@@ -480,24 +465,29 @@ body.is-awake:not(.is-centered) .status {
   position: absolute;
   inset: -8%;
   border-radius: 50%;
-  background: radial-gradient(ellipse at 50% 50%, transparent 52%, rgb(var(--streak-rgb, 204 228 255) / 0.45) 68%, transparent 86%);
+  background: radial-gradient(
+    ellipse at 50% 50%,
+    transparent 20%,
+    rgb(var(--streak-rgb, 204 228 255) / 0.08) 42%,
+    rgb(var(--streak-rgb, 204 228 255) / 0.22) 62%,
+    transparent 100%
+  );
   transform: rotate(72deg) scaleX(0.55);
 }
 
 .streak.is-kind-binary .streak-disk {
-  box-shadow:
-    0.62em 0.08em 0 -2px rgb(var(--streak-rgb, 204 228 255) / 0.75),
-    0 0 12px rgb(var(--streak-rgb, 204 228 255) / 0.45);
+  box-shadow: 0.62em 0.08em 14px 0 rgb(var(--streak-rgb, 204 228 255) / 0.4);
 }
 
 .streak.is-kind-shells .streak-corona {
   box-shadow:
-    0 0 14px 0.2em rgb(var(--streak-rgb, 204 228 255) / 0.28),
-    0 0 22px 0.48em rgb(var(--streak-rgb, 204 228 255) / 0.16);
+    0 0 48px 0 rgb(var(--streak-rgb, 204 228 255) / 0.16),
+    0 0 90px 0 rgb(var(--streak-rgb, 204 228 255) / 0.06);
 }
 
 .streak.is-kind-spiral .streak-petals i {
   width: 3px;
+  margin-left: -1.5px;
   height: calc(0.7em + var(--arm, 0.6) * 0.8em);
   border-radius: 40% 60% 50% 50%;
 }
@@ -514,7 +504,13 @@ body.is-awake:not(.is-centered) .status {
   width: 1.15em;
   height: 1.15em;
   border-radius: 50%;
-  background: radial-gradient(ellipse at 50% 50%, transparent 55%, rgb(var(--streak-rgb, 204 228 255) / 0.55) 72%, transparent 90%);
+  background: radial-gradient(
+    ellipse at 50% 50%,
+    transparent 10%,
+    rgb(var(--streak-rgb, 204 228 255) / 0.05) 36%,
+    rgb(var(--streak-rgb, 204 228 255) / 0.2) 58%,
+    transparent 100%
+  );
   opacity: 0;
 }
 
@@ -527,15 +523,15 @@ body.is-awake:not(.is-centered) .status {
   /* Soft elliptical wash. No stroke. */
   left: -0.15em;
   top: 0.22em;
-  width: 2.35em;
-  height: 0.78em;
+  width: calc(2.35em * var(--lens-breath, 1));
+  height: calc(0.78em * var(--lens-breath, 1));
   border-radius: 50%;
   background: radial-gradient(
     ellipse at 50% 50%,
-    transparent 22%,
-    rgb(var(--streak-rgb, 204 228 255) / 0.08) 42%,
-    rgb(var(--streak-rgb, 204 228 255) / 0.34) 64%,
-    rgb(var(--streak-rgb, 204 228 255) / 0.1) 82%,
+    transparent 0%,
+    rgb(var(--streak-rgb, 204 228 255) / 0.03) 28%,
+    rgb(var(--streak-rgb, 204 228 255) / 0.16) 52%,
+    rgb(var(--streak-rgb, 204 228 255) / 0.08) 74%,
     transparent 100%
   );
   box-shadow: 0 0 16px rgb(var(--streak-rgb, 204 228 255) / calc(var(--cosmos-disk, 0) * 0.45));
@@ -611,6 +607,19 @@ body.is-awake:not(.is-centered) .status {
 .streak.is-arc.is-hole .streak-plasma span {
   animation-name: electron-fall;
   animation-duration: 2.2s;
+}
+
+/* Later generations drop the spinning ellipses. The lens field is the warp. */
+.streak.is-gen .streak-arcs,
+.streak.is-gen .streak-petals,
+.streak.is-gen .streak-disk,
+.streak.is-gen .streak-wave {
+  opacity: 0;
+  animation: none;
+}
+
+.streak.is-gen .streak-corona {
+  opacity: calc(var(--cosmos-corona, 0) * 0.22);
 }
 
 @keyframes streak-breathe {
@@ -710,19 +719,9 @@ body.is-awake:not(.is-centered) .status {
   .streak-count,
   .streak-word,
   .streak-smoke,
-  .streak-smoke::before,
-  .streak-smoke::after,
   .streak.is-arc,
-  .streak.is-arc .streak-plasma,
-  .streak.is-arc .streak-plasma span,
   .streak.is-hole,
-  .streak.is-hole .streak-count,
-  .streak-arcs,
-  .streak-disk,
-  .streak-jets i,
-  .streak-wave,
-  .streak.is-expand .streak-wave,
-  .streak.is-rebirth .streak-wave {
+  .streak.is-hole .streak-count {
     animation: none;
     transition: none;
   }
@@ -733,7 +732,9 @@ body.is-awake:not(.is-centered) .status {
   }
 
   .streak.is-arc .streak-plasma,
-  .streak.is-arc .streak-plasma span {
+  .streak.is-arc .streak-plasma span,
+  .streak-sky i {
+    animation: none;
     opacity: 0;
   }
 
@@ -2304,9 +2305,10 @@ body.touch-input.is-centered[data-play="pre-algebra"] .math:not(.fn-f):not(.fn-g
 
 body.touch-input.is-centered[data-play="pre-algebra"] .math:not(.fn-f):not(.fn-g) {
   filter:
-    drop-shadow(0 0 1px #fff)
-    drop-shadow(0 0 4px rgba(255, 255, 255, 0.9))
-    drop-shadow(0 0 14px rgba(150, 200, 255, 0.55));
+    drop-shadow(0 1px 0 #fff)
+    drop-shadow(0 -1px 0 #fff)
+    drop-shadow(1px 0 0 #fff)
+    drop-shadow(-1px 0 0 #fff);
 }
 
 /* Touch dock. In flow under the arithmetic column, and pinned to the bottom
@@ -2365,6 +2367,30 @@ body.touch-input:not(.is-centered) .scroll {
 body.touch-input:not(.is-centered) .scroll:not([data-mode="welcome"]) {
   justify-content: flex-end;
   padding-bottom: 12vh;
+}
+
+/* A problem and its answer stay together, the way they do on a computer.
+   The keypad stays on the bottom and does not pull the answer down onto the keys. */
+body.touch-input:not(.is-centered) .terminal:has(#scroll[data-mode="prompt"]) {
+  justify-content: safe center;
+  padding-bottom: var(--keypad-h, 0px);
+}
+
+body.touch-input:not(.is-centered) .terminal:has(#scroll[data-mode="prompt"]) .keypad {
+  position: absolute;
+  left: 50%;
+  right: auto;
+  bottom: 0;
+  width: min(28rem, calc(100vw - 1.25rem));
+  margin: 0;
+  transform: translateX(-50%);
+}
+
+body.touch-input:not(.is-centered) .scroll[data-mode="prompt"] {
+  flex: 0 1 auto;
+  justify-content: flex-start;
+  padding-bottom: 0;
+  max-height: calc(100dvh - var(--keypad-h, 0px) - 7.5rem);
 }
 
 /* The menu is a list. Pinning it to the bottom hides Addition and the rest behind the fold. */
@@ -2497,9 +2523,79 @@ body.touch-input.is-centered .keypad {
   padding: 8px 0 max(8px, env(safe-area-inset-bottom));
 }
 
-body.touch-input.is-centered .composer,
+/* A full-screen drawing keeps the answer above the keypad. Linear algebra too. */
+body.touch-input.is-centered:has(.live-canvas) .composer,
 body.touch-input.is-centered[data-play="linear-algebra"] .composer {
   bottom: calc(var(--keypad-h, 0px) + 0.75rem);
+  z-index: 7;
+}
+
+/* Phone, no full-screen drawing: the answer follows the problem, the way
+   arithmetic does. The keypad stays at the bottom of the screen. */
+body.touch-input.is-centered:not([data-play="linear-algebra"]):not(:has(.live-canvas)) .terminal {
+  justify-content: safe center;
+  align-items: center;
+  padding-bottom: calc(var(--keypad-h, 0px) + 0.35rem);
+}
+
+body.touch-input.is-centered:not([data-play="linear-algebra"]):not(:has(.live-canvas)) .stage {
+  position: relative;
+  inset: auto;
+  flex: 0 1 auto;
+  width: min(36rem, calc(100% - 1.25rem));
+  height: auto;
+  max-height: calc(100dvh - var(--keypad-h, 0px) - 9rem);
+}
+
+body.touch-input.is-centered:not([data-play="linear-algebra"]):not(:has(.live-canvas)) .scroll {
+  position: relative;
+  inset: auto;
+  flex: 0 1 auto;
+  width: min(36rem, calc(100% - 1.25rem));
+  max-height: calc(100dvh - var(--keypad-h, 0px) - 10rem);
+  justify-content: center;
+  z-index: 4;
+}
+
+body.touch-input.is-centered:not([data-play="linear-algebra"]):not(:has(.live-canvas)) .scroll:not(:has(.log)) {
+  display: none;
+}
+
+body.touch-input.is-centered:not([data-play="linear-algebra"]):not(:has(.live-canvas)) .composer {
+  position: relative;
+  inset: auto;
+  left: auto;
+  bottom: auto;
+  width: auto;
+  transform: none;
+  margin-top: 0.35rem;
+  z-index: 7;
+}
+
+/* Score stays the same gray as the sound button. On the menu it leaves at once,
+   so the three-second fade cannot leave it sitting on the list. */
+body.touch-input.streak-bright:has(#scroll[data-mode="menu"]) .status,
+body.is-awake:not(.is-centered):has(#scroll[data-mode="menu"]) .status {
+  opacity: 0;
+  transition: none;
+}
+
+/* A phone paints the streak mask, and the hue filters, as flat gradient slabs
+   behind the score, the streak, and the sound button. */
+body.touch-input .streak-fx {
+  mask-image: none;
+  -webkit-mask-image: none;
+}
+
+body.touch-input .streak-sky,
+body.touch-input .streak-corona,
+body.touch-input .streak-arcs,
+body.touch-input .streak-petals,
+body.touch-input .streak-wave,
+body.touch-input .streak-disk,
+body.touch-input .streak-jets,
+body.touch-input .streak-plasma {
+  filter: none;
 }
 
 body.touch-input.is-centered .scroll {
@@ -2508,11 +2604,19 @@ body.touch-input.is-centered .scroll {
   overflow-y: auto;
 }
 
-/* Centering the prompt puts "x = ?" on the fulcrum. Keep it in the band above the beam. */
-body.touch-input.is-centered[data-play="pre-algebra"] .scroll {
+/* Like terms is drawn on the canvas near the middle. The question and the
+   answer sit on that expression, still clear of the keypad. */
+body.touch-input.is-centered[data-play="pre-algebra"]:has(.live-canvas) .scroll {
+  top: min(calc(48% + 4.75rem), calc(100% - var(--keypad-h, 0px) - 8.25rem));
+  bottom: auto;
   justify-content: flex-start;
-  top: max(0.4rem, env(safe-area-inset-top));
-  padding-top: 0.15rem;
+  padding-top: 0;
+}
+
+body.touch-input.is-centered[data-play="pre-algebra"]:has(.live-canvas) .composer {
+  top: min(calc(48% + 7.35rem), calc(100% - var(--keypad-h, 0px) - 4.5rem));
+  bottom: auto;
+  z-index: 7;
 }
 
 body.touch-input.is-centered .radical-preview.is-on {
@@ -2551,8 +2655,7 @@ body.touch-input.is-centered .radical-preview.is-on {
     height: 100%;
   }
 
-  body.touch-input.is-centered .scroll,
-  body.touch-input.is-centered[data-play="pre-algebra"] .scroll {
+  body.touch-input.is-centered .scroll {
     right: min(16.5rem, 42vw);
     top: max(0.3rem, env(safe-area-inset-top));
     bottom: 4.25rem;
@@ -2560,11 +2663,31 @@ body.touch-input.is-centered .radical-preview.is-on {
     padding-top: 0;
   }
 
-  body.touch-input.is-centered .composer,
+  body.touch-input.is-centered:not([data-play="linear-algebra"]):not(:has(.live-canvas)) .terminal {
+    padding-right: calc(min(16.5rem, 42vw) + 0.35rem);
+    padding-bottom: max(0.4rem, env(safe-area-inset-bottom));
+  }
+
+  body.touch-input.is-centered:has(.live-canvas) .composer,
   body.touch-input.is-centered[data-play="linear-algebra"] .composer {
     left: calc((100% - min(16.5rem, 42vw)) / 2);
+    top: auto;
     bottom: max(0.45rem, env(safe-area-inset-bottom));
     width: min(22rem, calc(100% - min(16.5rem, 42vw) - 1rem));
+  }
+
+  body.touch-input.is-centered[data-play="pre-algebra"]:has(.live-canvas) .scroll {
+    right: min(16.5rem, 42vw);
+    left: 0;
+    top: auto;
+    bottom: 4.6rem;
+    justify-content: flex-end;
+    padding-top: 0;
+  }
+
+  body.touch-input.is-centered[data-play="pre-algebra"]:has(.live-canvas) .composer {
+    top: auto;
+    bottom: max(0.45rem, env(safe-area-inset-bottom));
   }
 }
 

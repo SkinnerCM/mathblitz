@@ -2179,7 +2179,8 @@ function drawLikeTerms(
   const opW = ctx.measureText(parts.op).width;
   const total = leftW + gap + opW + gap + rightW;
   const origin = width / 2 - total / 2;
-  const y = height * 0.48;
+  /* On a phone the question and the answer sit just under this expression. */
+  const y = phoneCanvas() ? height * 0.42 : height * 0.48;
   tag(ctx, parts.left, origin + leftW / 2, y, size);
   ctx.font = `600 ${Math.round(size * 0.72)}px ${SANS}`;
   ctx.fillStyle = "rgba(232, 238, 246, 0.8)";
@@ -3913,8 +3914,10 @@ function drawEmbers(ctx: CanvasRenderingContext2D, dt: number, still: boolean): 
   embers = keep;
 }
 
-/** Clear the top corners that hold the score and the sound label, then fade inward. */
+/** Clear the top corners that hold the score and the sound label, then fade inward.
+ *  Phones draw these fades as gradient rectangles behind the score, streak, and sound. */
 function fadeHudInk(ctx: CanvasRenderingContext2D, width: number): void {
+  if (phoneCanvas()) return;
   const fade = 40;
   const specs: { node: Element | null; side: "left" | "right" }[] = [
     { node: document.querySelector(".status"), side: "left" },
