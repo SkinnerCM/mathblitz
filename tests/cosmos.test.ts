@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { lensArcHalf, lensArcPresence, lensBreath, lensImages, lensSpin, lensStreaks } from "../web/src/ui/streak-lens";
 import {
   COSMOS_PATTERNS,
   COSMOS_REBIRTH_AT,
@@ -148,5 +149,34 @@ describe("streak cosmos progression", () => {
       expect(frame.exotic).toBeGreaterThanOrEqual(0);
       expect(frame.exotic).toBeLessThanOrEqual(1);
     }
+  });
+});
+
+describe("gravitational lens", () => {
+  it("puts the bright image outside the Einstein radius and keeps far stars as points", () => {
+    const near = lensImages(0.8);
+    const far = lensImages(3);
+    expect(near.major).toBeGreaterThan(1);
+    expect(near.minor).toBeLessThan(1);
+    expect(lensArcHalf(near.major)).toBeGreaterThan(lensArcHalf(far.major));
+    expect(lensArcHalf(far.major)).toBeLessThan(0.05);
+  });
+
+  it("opens wide, pulls in, then blows back out, and spins faster at higher streaks", () => {
+    expect(lensBreath(180)).toBeGreaterThan(0.9);
+    expect(lensBreath(255)).toBeLessThan(0.4);
+    expect(lensBreath(335)).toBeGreaterThan(0.9);
+    expect(lensSpin(900, lensBreath(900))).toBeGreaterThan(lensSpin(200, lensBreath(200)));
+  });
+
+  it("keeps inner stars still and streaks only the rim and beyond", () => {
+    expect(lensStreaks(0.4)).toBe(false);
+    expect(lensStreaks(0.87)).toBe(false);
+    expect(lensStreaks(0.88)).toBe(true);
+    expect(lensStreaks(lensImages(2.4).minor)).toBe(false);
+    expect(lensStreaks(lensImages(0.2).major)).toBe(true);
+    expect(lensArcPresence(42, 0)).toBe(0);
+    expect(lensArcPresence(180, 0)).toBeGreaterThan(0.7);
+    expect(lensArcPresence(180, 1)).toBe(0);
   });
 });

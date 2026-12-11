@@ -37,6 +37,8 @@ import { phoneBalanceLines, renderVisual, showsBalance } from "./ui/visuals";
 import { fetchTop, formatLeaderboard, loadPlayerName, normalizeName, rankScores, savePlayerName, shouldPostScore, submitHighScore } from "./scoreboard/client";
 import { bestStreak, noteBestStreak } from "./scoreboard/username";
 import { COSMOS_PATTERNS, COSMOS_STRUCTURES, cosmosAt, cosmosUnit } from "./ui/streak-cosmos";
+import { bindStreakLens, lensBreath, lensSpin } from "./ui/streak-lens";
+import { bindStreakSmoke } from "./ui/streak-smoke";
 import {
   currentStreak,
   noteStreak,
@@ -44,6 +46,8 @@ import {
   STREAK_SHOW_AT,
   STREAK_WORD_FADE_MS,
   STREAK_WORD_HOLD_MS,
+  channelLuminance,
+  lightWashCovers,
   resetStreak,
   streakHeat,
 } from "./ui/streak";
@@ -61,7 +65,8 @@ const streakEl = must<HTMLElement>("#streak");
 const streakFx = must<HTMLElement>(".streak-fx");
 const streakCountEl = must<HTMLElement>("#streak-count");
 const streakWordEl = must<HTMLElement>("#streak-word");
-const streakLens = document.querySelector<SVGFEDisplacementMapElement>("#streak-lens feDisplacementMap");
+const streakSmoke = bindStreakSmoke(must<HTMLCanvasElement>(".streak-smoke"));
+const streakLensField = bindStreakLens(must<HTMLCanvasElement>(".streak-lens-field"));
 const streakStars = [...streakEl.querySelectorAll<HTMLElement>(".streak-sky i")];
 const streakPetals = [...streakEl.querySelectorAll<HTMLElement>(".streak-petals i")];
 const streakMotes = [...streakEl.querySelectorAll<HTMLElement>(".streak-plasma span")];
@@ -465,6 +470,52 @@ function rgbChannels(color: string): string {
   return `${(value >> 16) & 255} ${(value >> 8) & 255} ${value & 255}`;
 }
 
+function paintedScale(el: HTMLElement): number {
+  const transform = getComputedStyle(el).transform;
+  if (!transform || transform === "none") return 1;
+  const match = /matrix\(([^,)]+)/.exec(transform);
+  const scale = match ? Number(match[1]) : 1;
+  return Number.isFinite(scale) && scale > 0 ? scale : 1;
+}
+
+/** Phone only. Black answer ink while a near-white streak wash covers the field. */
+function syncAnswerInk(n: number): void {
+  const touch = isTouchInput();
+  const heat = streakHeat(n);
+  const bright = touch && n >= 80 && channelLuminance(rgbChannels(heat.color)) >= 0.85;
+  document.body.classList.toggle("streak-bright", bright);
+  if (!touch) {
+    document.body.classList.remove("answer-on-light");
+    return;
+  }
+  const scale = paintedScale(streakEl);
+  const count = streakCountEl.getBoundingClientRect();
+  const bloom = heat.glow * scale * 5.5 + 28;
+  const answer = form.getBoundingClientRect();
+  const regions = [
+    {
+      left: count.left - bloom * 0.9,
+      top: count.top - bloom * 0.45,
+      right: count.right + bloom * 0.9,
+      bottom: count.bottom + bloom,
+    },
+  ];
+  for (const node of [streakEl.querySelector(".streak-disk"), streakEl.querySelector(".streak-corona")]) {
+    if (!(node instanceof HTMLElement) || Number(getComputedStyle(node).opacity) < 0.25) continue;
+    const rect = node.getBoundingClientRect();
+    regions.push({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom });
+  }
+  document.body.classList.toggle(
+    "answer-on-light",
+    lightWashCovers(
+      channelLuminance(rgbChannels(heat.color)),
+      regions,
+      { left: answer.left, top: answer.top, right: answer.right, bottom: answer.bottom },
+      0,
+    ),
+  );
+}
+
 function clearStreakTimers(): void {
   window.clearTimeout(streakDimTimer);
   window.clearTimeout(streakLeaveTimer);
@@ -474,6 +525,7 @@ function clearStreakTimers(): void {
 function settleStreakHidden(): void {
   streakVisible = false;
   clearStreakTimers();
+  syncAnswerInk(0);
   streakEl.classList.remove(
     "is-on",
     "is-dim",
@@ -493,9 +545,16 @@ function settleStreakHidden(): void {
   streakWordEl.textContent = "";
   streakCountEl.style.removeProperty("font-size");
   streakEl.style.removeProperty("font-size");
+  streakEl.style.removeProperty("--streak-fx-scale");
+  streakFx.style.removeProperty("transform");
+  streakFx.style.removeProperty("transform-origin");
   streakEl.style.removeProperty("filter");
   streakEl.style.removeProperty("--streak-smoke");
   streakEl.style.removeProperty("--streak-wind");
+  streakEl.style.removeProperty("--lens-breath");
+  streakEl.style.removeProperty("--lens-rate");
+  streakLensField.sync({ on: false, lens: 0, generation: 0, hue: 0, streak: 0 });
+  driveStreakSmoke(0, false);
   streakEl.setAttribute("aria-hidden", "true");
   streakEl.removeAttribute("aria-label");
 }
@@ -509,14 +568,47 @@ function fadeStreakOut(): void {
   streakLeaveTimer = window.setTimeout(settleStreakHidden, 720);
 }
 
-/** The count grows with the run. The first shown value is already large. It eases back a little as the core collapses. */
+/** Effect scale around a fixed digit size. The glyphs stay at this streak. */
+const STREAK_DIGIT_AT = 45;
+
+/** How large the cloud and the rings are. The digits do not use this. */
 function streakSize(n: number): string {
   const shown = Math.max(STREAK_SHOW_AT, n);
   const toWhite = Math.min(1, (Math.min(shown, 100) - STREAK_SHOW_AT) / (100 - STREAK_SHOW_AT));
   const swell = shown <= 120 ? 0 : Math.min(1, (Math.min(shown, 170) - 120) / 50);
   const tighten = shown <= 175 ? 0 : Math.min(0.4, (Math.min(shown, 240) - 175) / 160);
-  const rem = 5.2 + toWhite * 2.6 + swell * 0.85 - tighten * 0.7;
+  const rem = (5.2 + toWhite * 2.6 + swell * 0.85 - tighten * 0.7) * 0.9;
   return `${rem.toFixed(2)}rem`;
+}
+
+/** Digits stay at the streak-45 size. The effects behind them keep the old growth. */
+function applyStreakSize(n: number): void {
+  const digits = streakSize(STREAK_DIGIT_AT);
+  const grown = Number.parseFloat(streakSize(n));
+  const base = Number.parseFloat(digits);
+  const scale = Number.isFinite(grown) && base > 0 ? grown / base : 1;
+  streakCountEl.style.fontSize = digits;
+  streakEl.style.fontSize = digits;
+  streakEl.style.setProperty("--streak-fx-scale", scale.toFixed(4));
+  streakFx.style.transform = `scale(${scale.toFixed(4)})`;
+  if (streakCountEl.offsetWidth < 2) return;
+  const x = streakCountEl.offsetLeft - streakFx.offsetLeft + streakCountEl.offsetWidth * 0.5;
+  const y = streakCountEl.offsetTop - streakFx.offsetTop + streakCountEl.offsetHeight * 0.42;
+  streakFx.style.transformOrigin = `${x}px ${y}px`;
+}
+
+function syncStreakLens(n: number): void {
+  const cosmos = cosmosAt(n, streakGenPreview);
+  const breath = lensBreath(n);
+  streakEl.style.setProperty("--lens-breath", breath.toFixed(3));
+  streakEl.style.setProperty("--lens-rate", lensSpin(n, breath).toFixed(3));
+  streakLensField.sync({
+    on: n >= STREAK_SHOW_AT,
+    lens: cosmos.lens,
+    generation: cosmos.generation,
+    hue: cosmos.hue,
+    streak: n,
+  });
 }
 
 function paintCosmos(n: number): void {
@@ -544,7 +636,8 @@ function paintCosmos(n: number): void {
   streakEl.classList.toggle("is-rebirth", cosmos.rebirth > 0.2);
   streakEl.classList.toggle("is-gen", cosmos.generation > 0);
   streakStars.forEach((star, index) => {
-    star.style.opacity = cosmos.generation > index ? "0.9" : "0";
+    star.classList.toggle("is-lit", cosmos.generation > index);
+    star.style.removeProperty("opacity");
   });
   for (const kind of COSMOS_STRUCTURES) {
     streakEl.classList.toggle(`is-kind-${kind}`, cosmos.structures.includes(kind));
@@ -571,18 +664,30 @@ function paintCosmos(n: number): void {
     mote.style.setProperty("--a0", `${cosmos.phase * 360 + step * (index % fold) + jitter}deg`);
     mote.style.setProperty("--turn", String(cosmos.orbit));
   });
-  if (cosmos.lens > 0.08 && streakLens) {
-    streakLens.setAttribute("scale", (cosmos.lens * 3.2).toFixed(2));
-    streakFx.style.filter = 'url("#streak-lens")';
-  } else {
-    streakFx.style.removeProperty("filter");
-  }
+  streakFx.style.removeProperty("filter");
   streakEl.style.removeProperty("filter");
+}
+
+/** Smoke thickness grows through the first hot colors, then stays while the wind changes. */
+function driveStreakSmoke(n: number, on: boolean): void {
+  if (!on) {
+    streakSmoke.sync({ on: false, density: 0, flow: 0, turbulence: 0, r: 0, g: 0, b: 0 });
+    return;
+  }
+  const heat = streakHeat(n);
+  const cosmos = cosmosAt(n, streakGenPreview);
+  const [r, g, b] = rgbChannels(heat.color).split(" ").map((channel) => Number(channel) || 0);
+  const density = Math.min(1, Math.max(0.38, (n - STREAK_SHOW_AT) / 28));
+  const turbulence = Math.min(
+    1,
+    0.42 + density * 0.28 + Math.min(cosmos.spin, 5) * 0.07 + Math.min(cosmos.generation, 12) * 0.03,
+  );
+  streakSmoke.sync({ on: true, density, flow: cosmos.flow, turbulence, r, g, b });
 }
 
 /**
  * Nothing is on screen before 15, not even the word.
- * At 15 a large black number fades in under the score, seen by a low red glow.
+ * At 15 a large black number fades in under the score, seen by its heat glow.
  * The word streak is ordinary text under the number, holds about 5s, then fades.
  * The number stays and grows. A miss dims, then fades out.
  */
@@ -593,6 +698,7 @@ function paintStreak(n: number, broke: boolean): void {
   streakEl.style.setProperty("--streak-rgb", rgbChannels(heat.color));
   streakEl.classList.toggle("is-arc", n >= 100 && heat.lightning);
   paintCosmos(n);
+  if (n >= STREAK_SHOW_AT) driveStreakSmoke(n, true);
 
   if (n < STREAK_SHOW_AT) {
     if (!streakVisible) {
@@ -608,16 +714,15 @@ function paintStreak(n: number, broke: boolean): void {
       void streakEl.offsetWidth;
       streakEl.classList.add("is-dim");
       streakDimTimer = window.setTimeout(fadeStreakOut, 380);
+      syncAnswerInk(n);
       return;
     }
     fadeStreakOut();
+    syncAnswerInk(n);
     return;
   }
 
   streakCountEl.textContent = String(n);
-  const size = streakSize(n);
-  streakCountEl.style.fontSize = size;
-  streakEl.style.fontSize = size;
   streakEl.setAttribute("aria-hidden", "false");
   streakEl.setAttribute("aria-label", `streak ${n}`);
   if (!streakVisible) {
@@ -627,12 +732,15 @@ function paintStreak(n: number, broke: boolean): void {
     streakEl.classList.remove("is-quiet", "is-dim", "is-leaving", "is-word-gone", "is-on");
     void streakEl.offsetWidth;
     streakEl.classList.add("is-on");
+    applyStreakSize(n);
+    syncStreakLens(n);
     streakWordTimer = window.setTimeout(() => {
       streakEl.classList.add("is-word-gone");
       window.setTimeout(() => {
         if (streakEl.classList.contains("is-word-gone")) streakWordEl.textContent = "";
       }, STREAK_WORD_FADE_MS + 200);
     }, STREAK_WORD_HOLD_MS);
+    syncAnswerInk(n);
     return;
   }
 
@@ -640,6 +748,9 @@ function paintStreak(n: number, broke: boolean): void {
   window.clearTimeout(streakLeaveTimer);
   streakEl.classList.remove("is-quiet", "is-dim", "is-leaving");
   streakEl.classList.add("is-on");
+  applyStreakSize(n);
+  syncStreakLens(n);
+  syncAnswerInk(n);
 }
 
 function showPlain(text: string): void {
@@ -734,8 +845,11 @@ function renderChrome(): void {
   if (document.body.classList.contains("pinch-ok")) classes.push("pinch-ok");
   if (paceNow().awake) classes.push("is-awake");
   if (isTouchInput()) classes.push("touch-input");
+  if (document.body.classList.contains("streak-bright")) classes.push("streak-bright");
+  if (document.body.classList.contains("answer-on-light")) classes.push("answer-on-light");
   document.body.className = classes.join(" ");
   followPace();
+  syncAnswerInk(currentStreak());
 }
 
 function playingTierId(): Tier["id"] {
@@ -2107,12 +2221,15 @@ refreshKeypad = mountKeypad({
       renderVisual(stage, playVisual(phase.problem));
       refreshKeypad();
     }
+    syncAnswerInk(currentStreak());
   },
 }).refresh;
 
 consumeSessionQuery();
 renderChrome();
 paintStreak(0, false);
+window.addEventListener("resize", () => syncAnswerInk(currentStreak()));
+new ResizeObserver(() => syncAnswerInk(currentStreak())).observe(form);
 const streakPreview = currentStreak();
 if (streakPreview >= STREAK_SHOW_AT) paintStreak(streakPreview, false);
 maybePostHigh();

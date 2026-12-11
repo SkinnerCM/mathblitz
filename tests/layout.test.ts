@@ -27,6 +27,22 @@ describe("responsive layout", () => {
     expect(style).toMatch(
       /@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*520px\)[\s\S]*body\.touch-input\.is-centered \.keypad[\s\S]*right:\s*0/,
     );
+    expect(style).toMatch(
+      /body\.touch-input\.is-centered:not\(\[data-play="linear-algebra"\]\):not\(:has\(\.live-canvas\)\) \.composer[\s\S]{0,280}position:\s*relative/,
+    );
+    expect(style).toMatch(/body\.is-centered \.composer > input \{[\s\S]{0,360}color:\s*#1a1f27/);
+    expect(style).not.toMatch(/body\.touch-input\.is-centered \.composer > input \{[\s\S]{0,220}color:\s*#05070b/);
+    expect(style).toMatch(
+      /body\.touch-input\.is-centered\[data-play="pre-algebra"\]:has\(\.live-canvas\) \.composer[\s\S]{0,240}top:\s*min\(/,
+    );
+    expect(style).toMatch(/#scroll\[data-mode="menu"\]\) \.status[\s\S]{0,180}opacity:\s*0/);
+    expect(style).not.toMatch(/body\.touch-input\.streak-bright \.status[\s\S]{0,240}color:\s*#05070b/);
+    expect(style).toMatch(/body\.touch-input \.streak-fx \{[^}]*mask-image:\s*none/);
+    expect(style).toMatch(
+      /body\.touch-input:not\(\.is-centered\) \.scroll\[data-mode="prompt"\][\s\S]{0,180}padding-bottom:\s*0/,
+    );
+    expect(style).toMatch(/#scroll\[data-mode="menu"\]\) \.streak\.is-on \.streak-count[\s\S]{0,120}opacity:\s*0/);
+    expect(style).not.toMatch(/data-play="pre-algebra"\] \.scroll \{[^}]*top:\s*max\(0\.4rem/);
   });
 });
 

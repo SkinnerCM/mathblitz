@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { currentStreak, resetStreak, seekStreak, streakHeat } from "../web/src/ui/streak";
+import { channelLuminance, currentStreak, lightWashCovers, resetStreak, seekStreak, streakHeat } from "../web/src/ui/streak";
 
 describe("streak heat", () => {
   function colorChannels(color: string): number[] {
@@ -58,6 +58,22 @@ describe("streak heat", () => {
     expect(streakHeat(100).lightning).toBe(true);
     expect(streakHeat(101).lightning).toBe(true);
     expect(streakHeat(120).lightning).toBe(true);
+  });
+
+  it("turns answer ink only when a near-white wash covers the field", () => {
+    const answer = { left: 40, top: 560, right: 350, bottom: 600 };
+    const corner = { left: 14, top: 46, right: 150, bottom: 120 };
+    const white = channelLuminance("255 255 255");
+    const blueWhite = channelLuminance("204 228 255");
+    const orange = channelLuminance("255 140 28");
+    expect(white).toBeGreaterThan(0.85);
+    expect(blueWhite).toBeGreaterThan(0.85);
+    expect(orange).toBeLessThan(0.85);
+    expect(lightWashCovers(white, [corner], answer, 40)).toBe(false);
+    expect(lightWashCovers(orange, [{ left: 20, top: 540, right: 200, bottom: 620 }], answer, 0)).toBe(false);
+    expect(lightWashCovers(white, [{ left: 20, top: 540, right: 200, bottom: 620 }], answer, 0)).toBe(true);
+    expect(lightWashCovers(blueWhite, [corner], answer, 500)).toBe(true);
+    expect(lightWashCovers(white, [], answer, 80)).toBe(false);
   });
 
   it("clamps the developer streak jump without touching saved progression", () => {
