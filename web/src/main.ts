@@ -1651,7 +1651,8 @@ function suckTargets(): HTMLElement[] {
   const app = document.getElementById("app");
   if (app) nodes.push(app);
   const canvas = document.querySelector("canvas.ambient");
-  if (canvas instanceof HTMLElement) nodes.push(canvas);
+  // Inside #app the page suck already scales the rings. A second transform would square the shrink.
+  if (canvas instanceof HTMLElement && !(app && app.contains(canvas))) nodes.push(canvas);
   const tag = document.getElementById("test-tag");
   if (tag) nodes.push(tag);
   return nodes;
