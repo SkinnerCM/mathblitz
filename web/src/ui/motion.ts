@@ -61,6 +61,8 @@ interface Spark {
 
 let current: Loop | null = null;
 let ambientCanvas: HTMLCanvasElement | null = null;
+let scorePlate: HTMLDivElement | null = null;
+let soundPlate: HTMLDivElement | null = null;
 let ambientFrame = 0;
 let ambientLevel = 0;
 let ambientEnergy = 0;
@@ -3453,7 +3455,6 @@ function softenRingBounds(
   const outerFeather = feather > 0
     ? Math.min(outer * 0.45, feather)
     : Math.min(56, Math.max(30, outer * 0.1), outer * 0.4);
-  const pad = outer + 8;
   ctx.save();
   ctx.globalAlpha = 1;
   ctx.shadowBlur = 0;
@@ -3462,7 +3463,9 @@ function softenRingBounds(
   keep.addColorStop(0, "rgba(0, 0, 0, 1)");
   keep.addColorStop(1, "rgba(0, 0, 0, 0)");
   ctx.fillStyle = keep;
-  ctx.fillRect(cx - pad, cy - pad, pad * 2, pad * 2);
+  ctx.beginPath();
+  ctx.arc(cx, cy, outer, 0, Math.PI * 2);
+  ctx.fill();
   if (hole > 2) {
     const gap = Math.max(0, innerRing - hole);
     const holeFeather = Math.min(48, Math.max(16, gap));
@@ -3471,8 +3474,9 @@ function softenRingBounds(
     clear.addColorStop(0, "rgba(0, 0, 0, 1)");
     clear.addColorStop(1, "rgba(0, 0, 0, 0)");
     ctx.fillStyle = clear;
-    const box = hole + holeFeather + 4;
-    ctx.fillRect(cx - box, cy - box, box * 2, box * 2);
+    ctx.beginPath();
+    ctx.arc(cx, cy, hole + holeFeather, 0, Math.PI * 2);
+    ctx.fill();
   }
   ctx.restore();
 }
@@ -3540,8 +3544,11 @@ function drawMomentumRings(
     ctx.shadowBlur = 0;
     ctx.globalAlpha = presence;
     ctx.fillStyle = wash;
-    // A rect, not an arc: the wash is already clear at its outer stop.
-    ctx.fillRect(cx - outer, cy - outer, outer * 2, outer * 2);
+    // A square's corners sit outside the radial wash. The canvas paints those
+    // corners as a hard black box once the glow grows past the ring.
+    ctx.beginPath();
+    ctx.arc(cx, cy, outer, 0, Math.PI * 2);
+    ctx.fill();
   };
   const ink = (mix: number) => {
     const tone = Math.min(1, Math.max(0, mix));
@@ -3914,48 +3921,50 @@ function drawEmbers(ctx: CanvasRenderingContext2D, dt: number, still: boolean): 
   embers = keep;
 }
 
-/** Clear the top corners that hold the score and the sound label, then fade inward.
- *  Phones draw these fades as gradient rectangles behind the score, streak, and sound. */
-function fadeHudInk(ctx: CanvasRenderingContext2D, width: number): void {
-  if (phoneCanvas()) return;
-  const fade = 40;
-  const specs: { node: Element | null; side: "left" | "right" }[] = [
-    { node: document.querySelector(".status"), side: "left" },
-    { node: document.querySelector("#mute"), side: "right" },
-  ];
-  ctx.save();
-  ctx.globalAlpha = 1;
-  ctx.shadowBlur = 0;
-  ctx.globalCompositeOperation = "destination-out";
-  for (const spec of specs) {
-    const node = spec.node;
-    if (!(node instanceof HTMLElement)) continue;
-    if (Number.parseFloat(getComputedStyle(node).opacity) < 0.08) continue;
-    const rect = node.getBoundingClientRect();
-    if (rect.width < 4 || rect.height < 4) continue;
-    const pad = 16;
-    const coreBottom = rect.bottom + pad;
-    const coreLeft = spec.side === "left" ? 0 : Math.max(0, rect.left - pad);
-    const coreRight = spec.side === "left" ? rect.right + pad : width;
-    ctx.fillStyle = "rgba(0, 0, 0, 1)";
-    ctx.fillRect(coreLeft, 0, Math.max(0, coreRight - coreLeft), coreBottom);
-    const side = spec.side === "left"
-      ? ctx.createLinearGradient(coreRight, 0, coreRight + fade, 0)
-      : ctx.createLinearGradient(coreLeft, 0, coreLeft - fade, 0);
-    side.addColorStop(0, "rgba(0, 0, 0, 1)");
-    side.addColorStop(1, "rgba(0, 0, 0, 0)");
-    ctx.fillStyle = side;
-    const sideLeft = spec.side === "left" ? coreRight : coreLeft - fade;
-    ctx.fillRect(sideLeft, 0, fade, coreBottom);
-    const down = ctx.createLinearGradient(0, coreBottom, 0, coreBottom + fade);
-    down.addColorStop(0, "rgba(0, 0, 0, 1)");
-    down.addColorStop(1, "rgba(0, 0, 0, 0)");
-    ctx.fillStyle = down;
-    const downLeft = spec.side === "left" ? 0 : Math.max(0, coreLeft - fade);
-    const downRight = spec.side === "left" ? coreRight + fade : width;
-    ctx.fillRect(downLeft, coreBottom, Math.max(0, downRight - downLeft), fade);
+/** A plate under one label. Narrower than the text, centered on it. */
+function layoutHudPlate(plate: HTMLDivElement, node: Element | null): void {
+  if (!(node instanceof HTMLElement) || Number.parseFloat(getComputedStyle(node).opacity) < 0.08) {
+    plate.style.opacity = "0";
+    return;
   }
-  ctx.restore();
+  const rect = node.getBoundingClientRect();
+  if (rect.width < 4 || rect.height < 4) {
+    plate.style.opacity = "0";
+    return;
+  }
+  const width = rect.width * 0.5;
+  const left = rect.left + (rect.width - width) / 2;
+  plate.style.opacity = "1";
+  plate.style.left = `${left}px`;
+  plate.style.top = `${rect.top}px`;
+  plate.style.width = `${width}px`;
+  plate.style.height = `${rect.height}px`;
+}
+
+/** Score and sound plates sit under the ring canvas. Phones never had this cutout. */
+function syncHudPlates(): void {
+  if (phoneCanvas()) return;
+  if (!scorePlate) {
+    scorePlate = document.createElement("div");
+    scorePlate.className = "hud-plate";
+    scorePlate.setAttribute("aria-hidden", "true");
+    document.body.prepend(scorePlate);
+  }
+  if (!soundPlate) {
+    soundPlate = document.createElement("div");
+    soundPlate.className = "hud-plate";
+    soundPlate.setAttribute("aria-hidden", "true");
+    document.body.prepend(soundPlate);
+  }
+  layoutHudPlate(scorePlate, document.querySelector(".status"));
+  layoutHudPlate(soundPlate, document.querySelector("#mute"));
+}
+
+function clearHudPlates(): void {
+  scorePlate?.remove();
+  soundPlate?.remove();
+  scorePlate = null;
+  soundPlate = null;
 }
 
 function paintAmbient(now: number): void {
@@ -4147,7 +4156,7 @@ function paintAmbient(now: number): void {
   drawSolids(ctx, presence, Math.max(stageNow.shapes, stageNow.glow * 0.35), still ? 0 : dt, still);
   drawPlatonic(ctx, presence, earned, width, height, still ? 0 : dt, still);
   drawEmbers(ctx, still ? 0 : dt, still);
-  fadeHudInk(ctx, width);
+  syncHudPlates();
 }
 
 export function syncAmbient(level: number, driveEnergy = 0, awake = false, driveSteady = 0): void {
@@ -4161,6 +4170,7 @@ export function syncAmbient(level: number, driveEnergy = 0, awake = false, drive
     cancelAnimationFrame(ambientFrame);
     ambientCanvas?.remove();
     ambientCanvas = null;
+    clearHudPlates();
     motes = [];
     sparks = [];
     sparkBudget = 0;
@@ -4197,7 +4207,8 @@ export function syncAmbient(level: number, driveEnergy = 0, awake = false, drive
     ambientCanvas = document.createElement("canvas");
     ambientCanvas.className = "ambient";
     ambientCanvas.setAttribute("aria-hidden", "true");
-    document.body.prepend(ambientCanvas);
+    const host = document.getElementById("app") ?? document.body;
+    host.prepend(ambientCanvas);
     ambientStopped = false;
     const loop = (now: number) => {
       if (ambientStopped || !ambientCanvas) return;
