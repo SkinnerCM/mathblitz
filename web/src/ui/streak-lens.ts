@@ -204,8 +204,11 @@ export function bindStreakLens(canvas: HTMLCanvasElement): { sync: (look: LensLo
     if (!countEl || countEl.offsetWidth < 2 || canvas.clientWidth < 8) return null;
     const cx = countEl.offsetLeft + countEl.offsetWidth * 0.5;
     const cy = countEl.offsetTop + countEl.offsetHeight * 0.42;
-    canvas.style.left = `${cx - canvas.clientWidth * 0.5}px`;
-    canvas.style.top = `${cy - canvas.clientHeight * 0.5}px`;
+    const left = cx - canvas.clientWidth * 0.5;
+    const top = cy - canvas.clientHeight * 0.5;
+    canvas.style.left = `${left}px`;
+    canvas.style.top = `${top}px`;
+    canvas.style.transformOrigin = `${-left}px ${-top}px`;
     return { x: canvas.clientWidth * 0.5, y: canvas.clientHeight * 0.5 };
   };
 
