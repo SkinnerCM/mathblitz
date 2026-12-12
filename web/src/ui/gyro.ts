@@ -241,8 +241,10 @@ export function paintGyro(ctx: CanvasRenderingContext2D, frame: GyroFrame): void
     }
     ctx.globalAlpha = frame.presence;
     ctx.fillStyle = wash;
-    // A rect, not an arc: the wash is already clear at its outer stop.
-    ctx.fillRect(frame.cx - outer, frame.cy - outer, outer * 2, outer * 2);
+    // A square's corners sit outside the radial wash and paint as a hard black box.
+    ctx.beginPath();
+    ctx.arc(frame.cx, frame.cy, outer, 0, Math.PI * 2);
+    ctx.fill();
   }
   RINGS.forEach((ring, index) => {
     const gate = gateAmount(frame, ring.gate);
