@@ -70,14 +70,45 @@ body {
 }
 
 .ambient {
-  position: absolute;
+  position: fixed;
   inset: 0;
   width: 100%;
   height: 100%;
   pointer-events: none;
-  z-index: 0;
+  /* Above the streak field canvases, under the score, problem, answer, and digits. */
+  z-index: 1;
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
   /* Safari drops frames on a fixed canvas under overflow:hidden. A layer of its own keeps painting. */
   will-change: transform;
+}
+
+/* The arithmetic terminal is a 3-column grid. A direct child lands in the text column
+   and would crop the rings to a strip. Span the screen even when a transform makes
+   this fixed canvas a grid item. */
+body:not(.is-centered) .terminal > canvas.ambient,
+body.is-singularity .terminal > canvas.ambient,
+body.touch-input:not(.is-centered) .terminal > canvas.ambient {
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  justify-self: stretch;
+  align-self: stretch;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* Narrow black plates behind the score and the sound label. The ring canvas
+   paints over them, so the glow is not cut into a hole. */
+.hud-plate {
+  position: fixed;
+  z-index: 0;
+  margin: 0;
+  padding: 0;
+  background: #000;
+  pointer-events: none;
+  opacity: 0;
 }
 
 #mute {
@@ -125,6 +156,8 @@ body.is-awake #mute {
 .term-bar,
 .choices {
   display: none;
+  position: relative;
+  z-index: 3;
 }
 
 .choices:not(:empty) {
@@ -222,7 +255,7 @@ body:has(#scroll[data-mode="menu"]) .streak.is-on .streak-smoke {
   top: calc(max(12px, env(safe-area-inset-top)) + 2.15rem);
   left: max(14px, env(safe-area-inset-left));
   right: auto;
-  z-index: 6;
+  /* No z-index. A stacking context here would trap the field canvases above the rings. */
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -234,13 +267,27 @@ body:has(#scroll[data-mode="menu"]) .streak.is-on .streak-smoke {
   border: 0;
 }
 
+/* Digits, word, and the soft effects. Above the ring canvas. The field canvases stay outside this box. */
+.streak-face {
+  position: relative;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  pointer-events: none;
+}
+
 .streak.is-quiet {
   display: none;
 }
 
-/* Phones only. A computer, including a touchscreen with a mouse, keeps the full size. */
+/* Phones only. A computer, including a touchscreen with a mouse, keeps the full size.
+   Scale the face and the field canvases separately. A transform on #streak would
+   trap those canvases in front of the rings. JS points each canvas origin at the streak's top-left. */
 @media (pointer: coarse) and (max-width: 900px) {
-  body.touch-input .streak {
+  body.touch-input .streak-face,
+  body.touch-input .streak-smoke,
+  body.touch-input .streak-lens-field {
     transform: scale(0.55);
     transform-origin: top left;
   }
@@ -747,6 +794,8 @@ body:has(#scroll[data-mode="menu"]) .streak.is-on .streak-smoke {
 }
 
 .scroll {
+  position: relative;
+  z-index: 2;
   flex: 1;
   min-height: 0;
   overflow: hidden;
@@ -952,6 +1001,8 @@ body:not(.is-centered):has(#scroll[data-mode="welcome"]) .status {
 }
 
 .stage {
+  position: relative;
+  z-index: 2;
   order: 1;
   margin: 0;
   min-width: 0;
@@ -1177,7 +1228,7 @@ body.breakout .scroll {
   align-items: center;
   flex-shrink: 0;
   position: relative;
-  z-index: 2;
+  z-index: 3;
   border-top: none;
   padding: 0 0 18px;
   font-size: 16px;
@@ -2319,6 +2370,7 @@ body.touch-input.is-centered[data-play="pre-algebra"] .math:not(.fn-f):not(.fn-g
 
 .keypad {
   display: none;
+  position: relative;
   order: 5;
   flex-shrink: 0;
   width: min(28rem, calc(100vw - 1.5rem));
