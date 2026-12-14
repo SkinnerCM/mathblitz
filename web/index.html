@@ -31,7 +31,7 @@
           <span class="streak-arcs"><i></i><i></i><i></i><i></i></span>
           <span class="streak-petals"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
           <span class="streak-wave"></span>
-          <span class="streak-disk"></span>
+          <span class="streak-disk"><span class="streak-disk-face"></span></span>
           <span class="streak-jets"><i></i><i></i></span>
           <span class="streak-plasma"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span>
           </span>
@@ -63,6 +63,21 @@
       <div id="choices" class="choices"></div>
       <div id="keypad" class="keypad" hidden></div>
       <button id="mute" type="button" aria-pressed="false" title="Mute the sound. The M key does this too.">sound</button>
+      <button id="music-note" type="button" hidden aria-label="Choose a song" title="Choose a song">
+        <canvas class="music-cloud" aria-hidden="true"></canvas>
+        <svg class="music-glyph" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#000" d="M9 18.2a2.6 2.6 0 1 1-2.1-2.55V5.7l11-2.2v9.7a2.6 2.6 0 1 1-2.1-2.55V6.4L9 8.1v10.1z"/>
+        </svg>
+      </button>
+      <div id="music-modal" class="music-modal" hidden>
+        <form id="music-picker" class="music-picker">
+          <label class="music-label" for="music-song">song</label>
+          <select id="music-song"></select>
+          <p id="music-credit" class="music-credit" aria-live="polite"></p>
+          <button type="submit" id="music-ok" aria-label="okay, that's the song I want">✓</button>
+        </form>
+        <button type="button" class="music-backdrop" tabindex="-1" aria-label="Close song picker"></button>
+      </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
     <noscript>MathBlitz needs JavaScript to run in the browser.</noscript>

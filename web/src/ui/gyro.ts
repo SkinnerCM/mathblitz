@@ -6,6 +6,16 @@
  * The glow stage lights the wire the way it lights the discs.
  */
 
+import { screenRingPoint } from "./singularity";
+
+function viewWidth(): number {
+  return typeof window === "undefined" ? 0 : window.innerWidth;
+}
+
+function viewHeight(): number {
+  return typeof window === "undefined" ? 0 : window.innerHeight;
+}
+
 export interface GyroFrame {
   cx: number;
   cy: number;
@@ -22,6 +32,8 @@ export interface GyroFrame {
   fourth: number;
   fifth: number;
   still: boolean;
+  /** 0 at rest, 1 when every ring point has reached the screen center. */
+  suck?: number;
 }
 
 /** Two wire rings, then one more for each later streak gate. */
@@ -160,19 +172,63 @@ function ringPoints(axis: V3, angle: number, radius: number, offset?: (turn: num
   return points;
 }
 
-function trace(ctx: CanvasRenderingContext2D, points: readonly { x: number; y: number }[], cx: number, cy: number, reach: number, from: number, count: number): void {
+function trace(
+  ctx: CanvasRenderingContext2D,
+  points: readonly { x: number; y: number }[],
+  cx: number,
+  cy: number,
+  reach: number,
+  from: number,
+  count: number,
+  suckNow = 0,
+): void {
   const total = points.length;
   const first = points[((from % total) + total) % total];
   if (!first) return;
+  const place = (x: number, y: number) => screenRingPoint(suckNow, { x, y }, viewWidth(), viewHeight());
+  const start = place(cx + first.x * reach, cy + first.y * reach);
   ctx.beginPath();
-  ctx.moveTo(cx + first.x * reach, cy + first.y * reach);
+  ctx.moveTo(start.x, start.y);
   for (let step = 1; step < count; step += 1) {
     const point = points[(from + step) % total];
     if (!point) continue;
-    ctx.lineTo(cx + point.x * reach, cy + point.y * reach);
+    const at = place(cx + point.x * reach, cy + point.y * reach);
+    ctx.lineTo(at.x, at.y);
   }
   if (count >= total) ctx.closePath();
   ctx.stroke();
+}
+
+/** Where each sample just was. Outer samples leave a longer arm. */
+function trailWire(
+  ctx: CanvasRenderingContext2D,
+  points: readonly { x: number; y: number }[],
+  cx: number,
+  cy: number,
+  reach: number,
+  suckNow: number,
+): void {
+  if (!(suckNow > 0) || points.length < 2) return;
+  const ink = ctx.globalAlpha;
+  const trail = Math.min(1, (1 - suckNow) * 2);
+  const lags = [0.14, 0.09, 0.045];
+  ctx.save();
+  ctx.shadowBlur = 0;
+  for (let ghost = 0; ghost < lags.length; ghost += 1) {
+    const lag = (lags[ghost] ?? 0) * trail;
+    const then = Math.max(0, suckNow - lag);
+    ctx.globalAlpha = ink * (0.1 + ghost * 0.06);
+    ctx.beginPath();
+    for (const point of points) {
+      const rest = { x: cx + point.x * reach, y: cy + point.y * reach };
+      const prev = screenRingPoint(then, rest, viewWidth(), viewHeight());
+      const now = screenRingPoint(suckNow, rest, viewWidth(), viewHeight());
+      ctx.moveTo(prev.x, prev.y);
+      ctx.lineTo(now.x, now.y);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 /** Phone contexts force shadowBlur to 0. A wide faint stroke stands in for that halo. */
@@ -203,6 +259,7 @@ export function haloLayers(halo: number, width: number): { width: number; alpha:
 
 /** Draw the right-hand wire rings on the ambient canvas. */
 export function paintGyro(ctx: CanvasRenderingContext2D, frame: GyroFrame): void {
+  const suckNow = frame.suck ?? 0;
   if (frame.presence < 0.04 || !(frame.reach > 0)) return;
   if (typeof document !== "undefined" && document.body.dataset.play === "linear-algebra") return;
   const bright = Math.min(1, Math.max(0, frame.white));
@@ -227,6 +284,43 @@ export function paintGyro(ctx: CanvasRenderingContext2D, frame: GyroFrame): void
     const inner = Math.max(0, rad - inward);
     const outer = rad + outward;
     const span = outer - inner;
+    if (suckNow > 0) {
+      const map = (x: number, y: number) => screenRingPoint(suckNow, { x, y }, viewWidth(), viewHeight());
+      const bands = 12;
+      const segs = 64;
+      const peak = Math.min(0.42, 0.08 + halo * 0.22 + Math.min(0.12, flare * 0.04));
+      ctx.save();
+      ctx.shadowBlur = 0;
+      for (let band = 0; band < bands; band += 1) {
+        const t0 = band / bands;
+        const t1 = (band + 1) / bands;
+        const r0 = inner + span * t0;
+        const r1 = inner + span * t1;
+        const mid = (r0 + r1) / 2;
+        const dist = mid >= rad ? (mid - rad) / outward : inward <= 0 ? 1 : (rad - mid) / inward;
+        const u = Math.min(1, Math.max(0, dist));
+        const s = u * u * u * (u * (u * 6 - 15) + 10);
+        const fade = (1 - s) * Math.exp(-2.6 * u * u);
+        const alpha = peak * fade * frame.presence;
+        if (alpha < 0.004) continue;
+        ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(5)})`;
+        ctx.beginPath();
+        for (let step = 0; step <= segs; step += 1) {
+          const angle = (step / segs) * Math.PI * 2;
+          const at = map(frame.cx + Math.cos(angle) * r0, frame.cy + Math.sin(angle) * r0);
+          if (step === 0) ctx.moveTo(at.x, at.y);
+          else ctx.lineTo(at.x, at.y);
+        }
+        for (let step = segs; step >= 0; step -= 1) {
+          const angle = (step / segs) * Math.PI * 2;
+          const at = map(frame.cx + Math.cos(angle) * r1, frame.cy + Math.sin(angle) * r1);
+          ctx.lineTo(at.x, at.y);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    } else {
     const wash = ctx.createRadialGradient(frame.cx, frame.cy, inner, frame.cx, frame.cy, outer);
     const steps = 36;
     const peak = Math.min(0.42, 0.08 + halo * 0.22 + Math.min(0.12, flare * 0.04));
@@ -245,6 +339,7 @@ export function paintGyro(ctx: CanvasRenderingContext2D, frame: GyroFrame): void
     ctx.beginPath();
     ctx.arc(frame.cx, frame.cy, outer, 0, Math.PI * 2);
     ctx.fill();
+    }
   }
   RINGS.forEach((ring, index) => {
     const gate = gateAmount(frame, ring.gate);
@@ -262,7 +357,7 @@ export function paintGyro(ctx: CanvasRenderingContext2D, frame: GyroFrame): void
         for (const layer of haloLayers(halo, width)) {
           ctx.lineWidth = layer.width;
           ctx.globalAlpha = frame.presence * shown * layer.alpha * ring.ink;
-          trace(ctx, points, frame.cx, frame.cy, frame.reach, 0, points.length);
+          trace(ctx, points, frame.cx, frame.cy, frame.reach, 0, points.length, suckNow);
         }
         ctx.strokeStyle = color;
       } else {
@@ -270,24 +365,25 @@ export function paintGyro(ctx: CanvasRenderingContext2D, frame: GyroFrame): void
         ctx.shadowBlur = Math.min(16, 5 + halo * 8 + Math.min(4, flare * 2));
         ctx.lineWidth = width + halo * 0.8;
         ctx.globalAlpha = frame.presence * shown * Math.min(0.95, 0.28 + halo * 0.5) * ring.ink;
-        trace(ctx, points, frame.cx, frame.cy, frame.reach, 0, points.length);
+        trace(ctx, points, frame.cx, frame.cy, frame.reach, 0, points.length, suckNow);
         ctx.shadowBlur = 0;
       }
     }
     ctx.lineWidth = width;
     ctx.globalAlpha = frame.presence * shown * ink * ring.ink;
-    trace(ctx, points, frame.cx, frame.cy, frame.reach, 0, points.length);
+    if (suckNow > 0) trailWire(ctx, points, frame.cx, frame.cy, frame.reach, suckNow);
+    trace(ctx, points, frame.cx, frame.cy, frame.reach, 0, points.length, suckNow);
     const head = ((angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
     const from = Math.round((head / (Math.PI * 2)) * points.length);
     ctx.lineWidth = width + 0.55;
     ctx.globalAlpha = frame.presence * shown * Math.min(1, 0.45 + bright * 0.5) * ring.ink;
-    trace(ctx, points, frame.cx, frame.cy, frame.reach, from, Math.max(4, Math.round(points.length * 0.1)));
+    trace(ctx, points, frame.cx, frame.cy, frame.reach, from, Math.max(4, Math.round(points.length * 0.1)), suckNow);
     if (edge > 0.04 && !frame.still) {
       const dance = roll * ring.rate * 2.6 + ring.phase;
       const wave = ringPoints(axis, angle, ring.radius, (turn) => gyroWaveOffset(index, turn, edge, dance));
       ctx.lineWidth = Math.max(1, width * 0.7);
       ctx.globalAlpha = frame.presence * shown * Math.min(0.85, edge * 0.9) * ring.ink;
-      trace(ctx, wave, frame.cx, frame.cy, frame.reach, 0, wave.length);
+      trace(ctx, wave, frame.cx, frame.cy, frame.reach, 0, wave.length, suckNow);
     }
   });
   ctx.restore();

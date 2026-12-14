@@ -9,6 +9,23 @@ const style = readFileSync(
   "utf8",
 );
 
+describe("music note", () => {
+  it("fades in over 4 seconds and keeps its size", () => {
+    expect(style).toMatch(/#music-note\s*\{[^}]*opacity:\s*0/);
+    expect(style).toMatch(/#music-note\s*\{[^}]*transition:\s*opacity\s+4s\s+ease-in-out/);
+    expect(style).toMatch(/#music-note\s*\{[^}]*width:\s*104px/);
+    expect(style).toMatch(/#music-note\s*\{[^}]*height:\s*84px/);
+    expect(style).toMatch(
+      /body\.is-awake #music-note:not\(\[hidden\]\)\s*\{[^}]*pointer-events:\s*auto/,
+    );
+    expect(style).toMatch(
+      /body\.is-awake #music-note\.is-shown:not\(\[hidden\]\)\s*\{[^}]*opacity:\s*1/,
+    );
+    expect(style).toMatch(/\.music-cloud\s*\{[^}]*inset:\s*-16px/);
+    expect(style).toMatch(/\.music-glyph\s*\{[^}]*width:\s*64px[^}]*height:\s*64px/);
+  });
+});
+
 describe("responsive layout", () => {
   it("never enables horizontal scrolling", () => {
     expect(style).not.toMatch(/overflow(?:-x)?\s*:\s*(?:auto|scroll)\b/);

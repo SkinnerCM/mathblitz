@@ -202,6 +202,8 @@ export function bindStreakLens(canvas: HTMLCanvasElement): { sync: (look: LensLo
 
   const place = (): { x: number; y: number } | null => {
     if (!countEl || countEl.offsetWidth < 2 || canvas.clientWidth < 8) return null;
+    // The suck transform moves this canvas. Repainting the origin would snap the field back to the corner.
+    if (canvas.style.transform) return { x: canvas.clientWidth * 0.5, y: canvas.clientHeight * 0.5 };
     const cx = countEl.offsetLeft + countEl.offsetWidth * 0.5;
     const cy = countEl.offsetTop + countEl.offsetHeight * 0.42;
     const left = cx - canvas.clientWidth * 0.5;
