@@ -136,6 +136,122 @@ body.is-awake #mute {
   pointer-events: auto;
 }
 
+#music-note {
+  display: none;
+  position: fixed;
+  top: calc(max(12px, env(safe-area-inset-top)) + 1.15rem);
+  right: max(10px, env(safe-area-inset-right));
+  z-index: 8;
+  width: 104px;
+  height: 84px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #000;
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  transition: opacity 4s ease-in-out;
+}
+
+#music-note[hidden] {
+  display: none !important;
+}
+
+body.is-awake #music-note:not([hidden]) {
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+}
+
+/* Opacity waits one frame after display, so the 4s ease actually runs.
+   Removing .is-shown when the note hides makes the next unlock fade again. */
+body.is-awake #music-note.is-shown:not([hidden]) {
+  opacity: 1;
+}
+
+.music-cloud {
+  position: absolute;
+  inset: -16px;
+  width: calc(100% + 32px);
+  height: calc(100% + 32px);
+  pointer-events: none;
+}
+
+.music-glyph {
+  position: relative;
+  z-index: 1;
+  width: 64px;
+  height: 64px;
+}
+
+.music-modal[hidden] {
+  display: none !important;
+}
+
+.music-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+}
+
+.music-backdrop {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: default;
+}
+
+.music-picker {
+  position: absolute;
+  top: calc(max(12px, env(safe-area-inset-top)) + 7.4rem);
+  right: max(14px, env(safe-area-inset-right));
+  z-index: 1;
+  display: grid;
+  gap: 6px;
+  width: min(240px, calc(100vw - 28px));
+  margin: 0;
+  padding: 10px 12px;
+  background: #000;
+  color: var(--dim);
+  font: inherit;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+}
+
+.music-label {
+  margin: 0;
+}
+
+.music-credit {
+  margin: 0;
+  color: #6a6a6a;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  line-height: 1.35;
+}
+
+.music-picker select,
+#music-ok {
+  font: inherit;
+  font-size: 13px;
+  color: inherit;
+  background: #000;
+  border: 1px solid var(--dim);
+}
+
+#music-ok {
+  justify-self: end;
+  width: 2.2rem;
+  height: 1.7rem;
+  padding: 0;
+  cursor: pointer;
+}
+
 .terminal {
   position: relative;
   z-index: 1;
@@ -438,7 +554,7 @@ body:has(#scroll[data-mode="menu"]) .streak.is-on .streak-smoke {
 .streak-arcs,
 .streak-petals,
 .streak-wave,
-.streak-disk,
+.streak-disk-face,
 .streak-jets,
 .streak-plasma {
   filter: hue-rotate(calc(var(--cosmos-hue, 0) * 1deg));
@@ -507,7 +623,7 @@ body:has(#scroll[data-mode="menu"]) .streak.is-on .streak-smoke {
   opacity: 0;
 }
 
-.streak.is-kind-cross .streak-disk::after {
+.streak.is-kind-cross .streak-disk-face::after {
   content: "";
   position: absolute;
   inset: -8%;
@@ -522,7 +638,7 @@ body:has(#scroll[data-mode="menu"]) .streak.is-on .streak-smoke {
   transform: rotate(72deg) scaleX(0.55);
 }
 
-.streak.is-kind-binary .streak-disk {
+.streak.is-kind-binary .streak-disk-face {
   box-shadow: 0.62em 0.08em 14px 0 rgb(var(--streak-rgb, 204 228 255) / 0.4);
 }
 
@@ -567,12 +683,22 @@ body:has(#scroll[data-mode="menu"]) .streak.is-on .streak-smoke {
 }
 
 .streak-disk {
-  /* Soft elliptical wash. No stroke. */
+  /* The tilt lives only here. A filter or an opacity below 1 on this element
+     flattens rotateX into a pancake, so the wash sits on the face instead. */
   left: -0.15em;
   top: 0.22em;
   width: calc(2.35em * var(--lens-breath, 1));
   height: calc(0.78em * var(--lens-breath, 1));
   border-radius: 50%;
+  transform: rotateX(68deg) scale(calc(1 - var(--cosmos-warp, 0) * 0.45));
+  animation: streak-spin calc(3.4s / var(--cosmos-spin, 1)) linear infinite;
+}
+
+.streak-disk-face {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
   background: radial-gradient(
     ellipse at 50% 50%,
     transparent 0%,
@@ -583,8 +709,6 @@ body:has(#scroll[data-mode="menu"]) .streak.is-on .streak-smoke {
   );
   box-shadow: 0 0 16px rgb(var(--streak-rgb, 204 228 255) / calc(var(--cosmos-disk, 0) * 0.45));
   opacity: var(--cosmos-disk, 0);
-  transform: rotateX(68deg) scale(calc(1 - var(--cosmos-warp, 0) * 0.45));
-  animation: streak-spin calc(3.4s / var(--cosmos-spin, 1)) linear infinite;
 }
 
 .streak-jets {
@@ -787,8 +911,10 @@ body:has(#scroll[data-mode="menu"]) .streak.is-on .streak-smoke {
 
   html.hud-live #mute,
   html.hud-live .status,
+  html.hud-live #music-note,
   #mute,
-  .status {
+  .status,
+  #music-note {
     transition: none;
   }
 }
@@ -811,7 +937,30 @@ body:has(#scroll[data-mode="menu"]) .streak.is-on .streak-smoke {
 }
 
 /* Arithmetic stays a terminal. The text column is only as wide as its longest line, then centered.
-   The terminal itself fills the screen, so a scrollbar sits on the right edge. */
+   The terminal itself fills the screen, so a scrollbar sits on the right edge.
+   On a desktop the title bar is pinned so the problem and the answer, not the header, sit on the vertical center.
+   The phone keypad is what lifts this block. A computer has no pad, so the block uses the full page. */
+body:not(.is-centered):not(.touch-input):has(#scroll[data-mode="prompt"]) .term-bar {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: 0;
+  right: 0;
+  z-index: 5;
+  margin: 0;
+  border-bottom: none;
+  text-align: center;
+  pointer-events: none;
+}
+
+body:not(.is-centered):not(.touch-input):has(#scroll[data-mode="prompt"]) .terminal {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+body:not(.is-centered):not(.touch-input):has(#scroll[data-mode="prompt"]) .composer {
+  padding-bottom: 0;
+}
+
 body:not(.is-centered) .terminal {
   display: grid;
   grid-template-columns: 1fr fit-content(min(70ch, 92vw)) 1fr;
@@ -2043,10 +2192,21 @@ body.is-singularity #test-tag {
   pointer-events: none;
 }
 
+/* The disc's tilt has to survive the suck. A filter or a transform on an
+   ancestor flattens rotateX, so only the chain under .streak keeps 3D. */
+body.is-singularity .streak,
+body.is-singularity .streak-face,
+body.is-singularity .streak-fx,
+body.is-singularity .streak-fx-shift,
+body.is-singularity .streak-disk {
+  transform-style: preserve-3d;
+}
+
 /* A transform makes fixed HUD a grid item in the center column, so it jumps.
    Drop the column and pin it to the same screen corner, then the scale carries it in. */
 body.is-singularity.is-awake .status,
 body.is-singularity.is-awake #mute,
+body.is-singularity.is-awake #music-note,
 body.is-singularity .streak {
   position: absolute;
   grid-column: auto;
@@ -2072,6 +2232,14 @@ body.is-singularity.is-awake #mute {
   left: auto;
   right: max(14px, env(safe-area-inset-right));
   top: max(12px, env(safe-area-inset-top));
+}
+
+body.is-singularity.is-awake #music-note {
+  left: auto;
+  right: max(10px, env(safe-area-inset-right));
+  top: calc(max(12px, env(safe-area-inset-top)) + 1.15rem);
+  width: 104px;
+  transition: none;
 }
 
 .singularity-point {
@@ -2644,7 +2812,7 @@ body.touch-input .streak-corona,
 body.touch-input .streak-arcs,
 body.touch-input .streak-petals,
 body.touch-input .streak-wave,
-body.touch-input .streak-disk,
+body.touch-input .streak-disk-face,
 body.touch-input .streak-jets,
 body.touch-input .streak-plasma {
   filter: none;

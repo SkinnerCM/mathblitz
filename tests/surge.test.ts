@@ -303,7 +303,8 @@ describe("side rings", () => {
       expect(layout.left.x - layout.reach).toBeGreaterThanOrEqual(12);
       expect(layout.right.x + layout.reach).toBeLessThanOrEqual(width - 12);
       expect(layout.right.x).toBeCloseTo(width - layout.left.x);
-      expect(layout.left.y).toBeCloseTo(height * 0.46);
+      // Operator, 2026-12-12: rings sit on the vertical center (the phone keypad offset is applied elsewhere).
+      expect(layout.left.y).toBeCloseTo(height * 0.5);
     }
   });
 

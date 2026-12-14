@@ -13,24 +13,49 @@ import {
   type Op,
 } from "./generators";
 import { mulberry32, type Rng } from "./rng";
+import { evolutionIndexForLevel } from "./ui/evolutions";
 import { applyResult, freshProgress, highestUnlocked, tierById, tierIsOpen, TIERS, unlockedTiers, withFullUnlock, type Progress, type Tier } from "./state/progression";
 import { clearProgress, keepSavedProgress, loadProgress, loadSingularitySeen, markSingularitySeen, progressIsPersisted, saveProgress } from "./state/storage";
 import type { Problem, TierId } from "./types";
 import { isMuted, playUnlockChime, toggleMute } from "./ui/chime";
-import { pauseAmbient, pinSteadyPreview, resumeAmbient, setMomentumLevel, syncAmbient, type MomentumLevel } from "./ui/motion";
-import { freezePace, noteAnswer, paceNow, seekSteady, setPaceLoad, setPaceTesting, setPaceTouch, thawPace, tickPace } from "./ui/pace";
+import { pauseAmbient, pinSteadyPreview, resumeAmbient, setAmbientSuckProgress, setMomentumLevel, syncAmbient, type MomentumLevel } from "./ui/motion";
+import { freezePace, noteAnswer, paceNow, readMomentumClock, seekSteady, setPaceLoad, setPaceTesting, setPaceTouch, thawPace, tickPace, writeMomentumClock, type MomentumClock } from "./ui/pace";
 import {
   createTease,
   noteCorrect,
   resetTease,
+  makeSuckClock,
+  suckBoxFit,
   SINGULARITY_SPIT_MS,
   SINGULARITY_SUCK_MS,
-  suckFrame,
   teaseKeepsPlaying,
   type TeaseChoice,
   type TeaseState,
 } from "./ui/singularity";
-import { resumeSound, setBedSuspended, setSound, setSoundMuted } from "./ui/soundscape";
+import {
+  cutToSong,
+  resumeSound,
+  setBedSuspended,
+  setMusicTrack,
+  setSongProgress,
+  setSound,
+  setSoundMuted,
+  warmSong,
+} from "./ui/soundscape";
+import {
+  SONGS,
+  audibleSongId,
+  confirmSong,
+  dismissPicker,
+  initialPicker,
+  musicUnlocked,
+  openPicker,
+  migrateSongId,
+  previewSong,
+  songById,
+  type PickerState,
+} from "./ui/music";
+import { bindMusicCloud } from "./ui/music-cloud";
 import { loadKatex, mountMath } from "./ui/tex";
 import { dismissSystemKeyboard, isSystemKeyboardOpen, isTouchInput, mountKeypad, type KeysetInput } from "./ui/keypad";
 import { phoneBalanceLines, renderVisual, showsBalance } from "./ui/visuals";
@@ -77,6 +102,12 @@ const shapeAsk = must<HTMLElement>("#shape-ask");
 const answerGrid = must<HTMLElement>("#answer-grid");
 const choicesHost = must<HTMLElement>("#choices");
 const muteButton = must<HTMLButtonElement>("#mute");
+const musicNote = must<HTMLButtonElement>("#music-note");
+const musicModal = must<HTMLElement>("#music-modal");
+const musicForm = must<HTMLFormElement>("#music-picker");
+const musicSelect = must<HTMLSelectElement>("#music-song");
+const musicCredit = must<HTMLElement>("#music-credit");
+const musicCloud = bindMusicCloud(must<HTMLCanvasElement>(".music-cloud"));
 
 /* Opacity is already 0. Arm the fade only after that first paint, so the
    sound control does not spend three seconds fading out on the welcome screen. */
@@ -108,8 +139,26 @@ type Phase =
   | { type: "ask-name"; editing: boolean }
   | { type: "board" }
   | { type: "bye" };
+type AnswerPhase = Extract<Phase, { type: "answer" }>;
+
+const MUSIC_UNLOCK_KEY = "mathblitz.musicUnlock";
+const SONG_KEY = "mathblitz.song";
+const COACHED_KEY = "mathblitz.coached";
 
 let phase: Phase = { type: "welcome" };
+let picker: PickerState = initialPicker();
+let momentumSnap: MomentumClock | null = null;
+/** True until the browse buffer has been applied for the latest graded answer. */
+let momentumBufferArmed = false;
+let musicUnlockedSession = false;
+/**
+ * Correct answers counted for the song only.
+ * Test mode climbs the rings four answers at a time, and `?steady=` can start
+ * the rings late. Neither of those moves the song. One correct answer is one step.
+ */
+let songAnswers = 0;
+/** Song id last sent to the speakers, so a demo is not restarted on every tick. */
+let heardId = "gleam";
 /** Enter on the first name prompt counts as an answer, so later menus do not ask again. */
 let nameDecided = loadPlayerName() !== "";
 let streakDimTimer = 0;
@@ -132,8 +181,8 @@ let teaseResume: (() => void) | null = null;
 let missTimer = 0;
 let tipTimer = 0;
 const TYPE_TIP_MS = 3200;
-/** Correct arithmetic answers that still showed the Enter / B note. */
-let arithmeticCoached = 0;
+/** Correct arithmetic answers that still showed the Enter / B note. Saved so a later session never shows it again. */
+let arithmeticCoached = readStore(COACHED_KEY) === "1" ? 2 : 0;
 /** Arithmetic problems dealt this session. The greeting leaves on the fourth. */
 let arithmeticShown = 0;
 let shownPrompt = "";
@@ -862,6 +911,23 @@ function playingLevel(): number {
   return tierById(playingTierId()).level;
 }
 
+/**
+ * Gleam follows the subject in front of the player.
+ * The menu, welcome, and Arithmetic setup stay on Arithmetic, even when a
+ * higher topic is already unlocked. A bridge plays only after a higher subject
+ * is the one being played.
+ */
+function musicTierId(): Tier["id"] {
+  if (phase.type === "answer" || phase.type === "feedback") return phase.problem.tierId;
+  if (phase.type === "secret") return phase.tier.id;
+  if (phase.type === "ask-level" && phase.next.kind === "play") return phase.next.tierId;
+  return "arithmetic";
+}
+
+function musicLevel(): number {
+  return tierById(musicTierId()).level;
+}
+
 function syncPaceLoad(): void {
   if (phase.type !== "answer" && phase.type !== "feedback") return;
   const options = phase.ctx.arithmetic;
@@ -874,6 +940,13 @@ function syncPaceLoad(): void {
   });
 }
 
+/** Correct answers since this song was confirmed. A preview of a different song reports zero. */
+function answersForBed(): number {
+  const demoing = picker.open && audibleSongId(picker) !== picker.committedId;
+  if (demoing) return 0;
+  return Math.max(0, songAnswers - picker.baseline);
+}
+
 function followPace(): void {
   syncPaceLoad();
   setPaceTouch(isTouchInput());
@@ -881,8 +954,12 @@ function followPace(): void {
   document.body.classList.toggle("is-awake", state.awake);
   const level = playingLevel();
   syncAmbient(level, state.energy, state.bloom, state.steady);
-  setSound(state.energy, state.bloom, level, state.tempo, highestUnlocked(progress).level);
+  // The bed reads this before a cut, so a demo does not inherit the previous song's answers.
+  setSongProgress(answersForBed());
+  pushMusicTrack();
+  setSound(state.energy, state.bloom, musicLevel(), state.tempo, highestUnlocked(progress).level, answersForBed());
   syncMuteButton();
+  syncMusicNote();
 }
 
 function syncMuteButton(): void {
@@ -891,12 +968,174 @@ function syncMuteButton(): void {
   muteButton.setAttribute("aria-pressed", quiet ? "true" : "false");
 }
 
+function readStore(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStore(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* private mode */
+  }
+}
+
+function musicIsOpen(): boolean {
+  // ?new=1 is a different player. The saved unlock and the saved best streak
+  // belong to whoever was here before, so they stay shut until this run hits 50.
+  if (freshRun) return musicUnlockedSession || musicUnlocked(currentStreak(), 0);
+  return (
+    musicUnlockedSession ||
+    (!freshRun && readStore(MUSIC_UNLOCK_KEY) === "1") ||
+    musicUnlocked(currentStreak(), bestStreak(loadPlayerName()))
+  );
+}
+
+function rememberMusicUnlock(): void {
+  musicUnlockedSession = true;
+  if (progressIsPersisted() && !testMode && !freshRun) writeStore(MUSIC_UNLOCK_KEY, "1");
+}
+
+let musicNoteFade = 0;
+
+function syncMusicNote(): void {
+  const open = musicIsOpen();
+  const awake = document.body.classList.contains("is-awake");
+  musicNote.hidden = !open;
+  musicNote.classList.toggle("is-on", open);
+  musicCloud.setOn(open && awake);
+  if (!open || !awake) {
+    musicNoteFade += 1;
+    musicNote.classList.remove("is-shown");
+    return;
+  }
+  if (musicNote.classList.contains("is-shown")) return;
+  const token = ++musicNoteFade;
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      if (token !== musicNoteFade) return;
+      if (!musicIsOpen() || !document.body.classList.contains("is-awake")) return;
+      musicNote.classList.add("is-shown");
+    });
+  });
+}
+
+function liveEvoIndex(): number {
+  // Gleam follows the subject being played. Arithmetic stays on the first loop.
+  // Skywave and Lantern are one looped file, so they stay on that file.
+  if (picker.committedId !== "gleam") return 0;
+  return evolutionIndexForLevel(musicLevel());
+}
+
+function pushMusicTrack(): void {
+  const id = audibleSongId(picker);
+  const demoing = picker.open && id !== picker.committedId;
+  setSongProgress(demoing ? 0 : Math.max(0, songAnswers - picker.baseline));
+  const stage = demoing ? 0 : liveEvoIndex();
+  if (id !== heardId) {
+    heardId = id;
+    cutToSong(id, stage);
+    return;
+  }
+  if (picker.open) return;
+  setMusicTrack(id, stage);
+}
+
+function renderMusicModal(): void {
+  musicModal.hidden = !picker.open;
+  if (!picker.open) return;
+  const id = audibleSongId(picker);
+  musicSelect.value = id;
+  const credit = songById(id).credit;
+  musicCredit.textContent = credit;
+  musicCredit.hidden = credit.length === 0;
+}
+
+function openMusicPicker(): void {
+  if (!musicIsOpen() || singularityLock || picker.open) return;
+  resumeSound();
+  const now = performance.now();
+  if (momentumSnap && momentumBufferArmed) {
+    writeMomentumClock(momentumSnap, now);
+    momentumBufferArmed = false;
+  }
+  freezePace(now);
+  picker = openPicker(picker);
+  for (const song of SONGS) warmSong(song.id);
+  renderMusicModal();
+  musicSelect.focus();
+}
+
+function closeMusicPicker(confirm: boolean): void {
+  if (!picker.open) return;
+  const before = picker.committedId;
+  picker = confirm ? confirmSong(picker, songAnswers) : dismissPicker(picker);
+  thawPace(performance.now());
+  // The browse buffer applies once per graded answer. A later open must not
+  // replay the pre-browse snapshot and refund idle time after this close.
+  momentumSnap = readMomentumClock();
+  momentumBufferArmed = false;
+  if (!freshRun && picker.committedId !== before) writeStore(SONG_KEY, picker.committedId);
+  renderMusicModal();
+  pushMusicTrack();
+  if (phase.type === "answer") input.focus({ preventScroll: true });
+}
+
+function bootSong(): void {
+  for (const song of SONGS) {
+    const option = document.createElement("option");
+    option.value = song.id;
+    option.textContent = song.title;
+    musicSelect.append(option);
+  }
+  if (!musicIsOpen()) return;
+  const stored = readStore(SONG_KEY);
+  const id = migrateSongId(stored);
+  if (!stored || id === "gleam") return;
+  picker = { ...initialPicker(), committedId: id };
+}
+
+function bindMusicPicker(): void {
+  musicNote.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openMusicPicker();
+  });
+  musicForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    closeMusicPicker(true);
+  });
+  musicSelect.addEventListener("change", () => {
+    picker = previewSong(picker, musicSelect.value);
+    warmSong(audibleSongId(picker));
+    pushMusicTrack();
+    renderMusicModal();
+  });
+  musicModal.querySelector(".music-backdrop")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    closeMusicPicker(false);
+  });
+}
+
 function openAsNewPlayer(): void {
   keepSavedProgress();
   progress = freshProgress();
   tease = createTease(false);
   freshRun = true;
+  musicUnlockedSession = false;
+  arithmeticCoached = 0;
+  // A fresh player always starts on Gleam. Do not carry a returning player's
+  // saved picker selection into ?new=1, and switch the active bed immediately.
+  picker = initialPicker();
+  pushMusicTrack();
   renderChrome();
+  syncMusicNote();
 }
 
 function replaceQuery(mutate: (params: URLSearchParams) => void): void {
@@ -923,8 +1162,10 @@ function setTestTag(on: boolean): void {
 /** Every topic, in memory only. The saved score is left alone, and unlock reveals stay off. */
 function enterTestMode(): void {
   testMode = true;
-  // A normal visit stores the suck forever. The test link has to be able to show it again.
-  tease = createTease(false);
+  // Test mode is a fully unlocked run, past the first-session orientation
+  // and past the one-time 35-answer swirl. A new player (?new=1) still sees both.
+  arithmeticCoached = 2;
+  tease = createTease(true);
   setPaceTesting(true);
   keepSavedProgress();
   progress = withFullUnlock(progress);
@@ -1288,6 +1529,9 @@ function startPlay(ctx: PlayContext, problem?: Problem): void {
 function award(correct: boolean): ReturnType<typeof applyResult>["unlocked"] {
   syncPaceLoad();
   noteAnswer(correct, playingLevel(), performance.now());
+  if (correct) songAnswers += 1;
+  momentumSnap = readMomentumClock();
+  momentumBufferArmed = true;
   const previousHigh = progress.highWater;
   if (correct) {
     const counted = noteCorrect(tease);
@@ -1302,7 +1546,9 @@ function award(correct: boolean): ReturnType<typeof applyResult>["unlocked"] {
   saveProgress(progress);
   const streakNow = noteStreak(correct);
   paintStreak(streakNow, !correct);
-  const streakRecord = progressIsPersisted() && !testMode && noteBestStreak(loadPlayerName(), streakNow);
+  const streakRecord = progressIsPersisted() && !testMode && !freshRun && noteBestStreak(loadPlayerName(), streakNow);
+  if (musicUnlocked(streakNow, freshRun ? 0 : bestStreak(loadPlayerName()))) rememberMusicUnlock();
+  syncMusicNote();
   if (progress.highWater > previousHigh || streakRecord) maybePostHigh();
   renderChrome();
   if (result.unlocked.length > 0) {
@@ -1527,13 +1773,14 @@ function handleAnswer(raw: string, current: Extract<Phase, { type: "answer" }>):
   offerSecretOrTease(unlocked, current.ctx, () => finishAnswer(grade === "correct", current));
 }
 
-function finishAnswer(correct: boolean, current: Extract<Phase, { type: "answer" }>): void {
+function finishAnswer(correct: boolean, current: AnswerPhase): void {
   if (upperTier(current.problem.tierId)) {
     cueAnswer(correct, current);
     return;
   }
-  if (correct && arithmeticCoached < 2) {
+  if (correct && !testMode && arithmeticCoached < 2) {
     arithmeticCoached += 1;
+    if (progressIsPersisted() && !testMode && !freshRun) writeStore(COACHED_KEY, "1");
     freezePace(performance.now());
     phase = { type: "feedback", problem: current.problem, ctx: current.ctx, correct: true };
     const again = isTouchInput()
@@ -1636,48 +1883,118 @@ function resumeAfterSecret(next: () => void): void {
   next();
 }
 
-const PINCH_NS = "http://www.w3.org/2000/svg";
-let pinchMap: SVGFEDisplacementMapElement | null = null;
 let suckFrameId = 0;
-let pinchReady = false;
 let pinpoint: HTMLDivElement | null = null;
+let suckAnchors: { el: HTMLElement; left: number; top: number; width: number; height: number }[] = [];
+let diskOrigin: { x: number; y: number; left: number; top: number; width: number; height: number } | null = null;
 
 function prefersStillMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-function suckTargets(): HTMLElement[] {
+const RING_SELECTOR = ".streak-disk-face, .streak-plasma, .streak-petals, .streak-corona, .streak-wave, .streak-jets";
+
+/**
+ * Page pieces that translate toward the center.
+ * canvas.ambient is not one of them: CSS-scaling that bitmap crops the rings.
+ */
+function pageSuckTargets(): HTMLElement[] {
   const nodes: HTMLElement[] = [];
   const app = document.getElementById("app");
-  if (app) nodes.push(app);
-  const canvas = document.querySelector("canvas.ambient");
-  // Inside #app the page suck already scales the rings. A second transform would square the shrink.
-  if (canvas instanceof HTMLElement && !(app && app.contains(canvas))) nodes.push(canvas);
+  const streak = document.getElementById("streak");
+  if (app) {
+    for (const child of app.children) {
+      if (child instanceof HTMLElement && child !== streak && !child.classList.contains("ambient") && child.tagName !== "CANVAS") {
+        nodes.push(child);
+      }
+    }
+  }
   const tag = document.getElementById("test-tag");
-  if (tag) nodes.push(tag);
+  if (tag && !(app && app.contains(tag)) && !tag.classList.contains("ambient") && tag.tagName !== "CANVAS") nodes.push(tag);
   return nodes;
 }
 
+function clearAmbientCanvasChrome(): void {
+  for (const node of document.querySelectorAll("canvas.ambient")) {
+    if (!(node instanceof HTMLElement)) continue;
+    node.style.transform = "";
+    node.style.filter = "";
+    node.style.opacity = "";
+  }
+}
+
+function streakRings(): HTMLElement[] {
+  const streak = document.getElementById("streak");
+  if (!streak) return [];
+  return [...streak.querySelectorAll(RING_SELECTOR)].filter((node): node is HTMLElement => node instanceof HTMLElement);
+}
+
+/** Digits, the word, and the corner canvases. #streak itself stays untransformed. */
+function streakPieces(): HTMLElement[] {
+  const streak = document.getElementById("streak");
+  if (!streak) return [];
+  return [...streak.querySelectorAll("#streak-count, #streak-word, canvas.streak-smoke, canvas.streak-lens-field")].filter(
+    (node): node is HTMLElement => node instanceof HTMLElement,
+  );
+}
+
 function clearSuckStyles(): void {
-  for (const el of suckTargets()) {
+  const streak = document.getElementById("streak");
+  for (const el of [...pageSuckTargets(), ...(streak ? [streak] : []), ...streakRings(), ...streakPieces()]) {
     el.style.transform = "";
     el.style.transformOrigin = "";
     el.style.opacity = "";
     el.style.filter = "";
     el.style.willChange = "";
   }
+  const disk = document.querySelector(".streak-disk");
+  if (disk instanceof HTMLElement) {
+    disk.style.translate = "";
+    disk.style.scale = "";
+  }
+  clearAmbientCanvasChrome();
+  suckAnchors = [];
+  diskOrigin = null;
   pinpoint?.remove();
   pinpoint = null;
 }
 
-/** Scale every layer toward the screen center, including a tag that does not fill the viewport. */
+/** Remember each sibling's untransformed center before any translate. */
 function armSuckOrigins(): void {
-  const cx = window.innerWidth / 2;
-  const cy = window.innerHeight / 2;
-  for (const el of suckTargets()) {
+  suckAnchors = [];
+  diskOrigin = null;
+  clearAmbientCanvasChrome();
+  for (const el of [...pageSuckTargets(), ...streakPieces()]) {
+    el.style.transform = "";
+    el.style.filter = "";
+    el.style.opacity = "";
     const rect = el.getBoundingClientRect();
-    el.style.transformOrigin = `${cx - rect.left}px ${cy - rect.top}px`;
+    suckAnchors.push({ el, left: rect.left, top: rect.top, width: rect.width, height: rect.height });
   }
+  const disk = document.querySelector(".streak-disk");
+  if (disk instanceof HTMLElement) {
+    disk.style.translate = "";
+    disk.style.scale = "";
+    const rect = disk.getBoundingClientRect();
+    diskOrigin = {
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+    };
+  }
+}
+
+/** `.streak-fx` is already scaled around the digits. A screen delta has to be divided by that scale. */
+function fxScreenScale(): { x: number; y: number } {
+  const raw = getComputedStyle(streakFx).transform;
+  if (!raw || raw === "none") return { x: 1, y: 1 };
+  const m = new DOMMatrix(raw);
+  const x = Math.hypot(m.a, m.b);
+  const y = Math.hypot(m.c, m.d);
+  return { x: x > 1e-6 ? x : 1, y: y > 1e-6 ? y : 1 };
 }
 
 function ensurePinpoint(): HTMLDivElement {
@@ -1690,87 +2007,24 @@ function ensurePinpoint(): HTMLDivElement {
   return dot;
 }
 
-function pinchSupported(): boolean {
-  if (prefersStillMotion() || typeof SVGFEDisplacementMapElement === "undefined") return false;
-  const agent = navigator.userAgent;
-  return !(/Safari/i.test(agent) && !/Chrome|Chromium|Edg/i.test(agent));
-}
-
-function ensurePinch(): boolean {
-  if (pinchReady) return pinchMap !== null;
-  pinchReady = true;
-  if (!pinchSupported()) return false;
-  const size = 256;
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) return false;
-  const image = ctx.createImageData(size, size);
-  // A large tangential share twists the page like a drain. This bend only curves the fall inward.
-  const swirl = 0.18;
-  const unit = Math.hypot(1, swirl);
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      const nx = ((x + 0.5) / size) * 2 - 1;
-      const ny = ((y + 0.5) / size) * 2 - 1;
-      const radius = Math.hypot(nx, ny);
-      let dx = 0;
-      let dy = 0;
-      if (radius > 0.0001 && radius < 1) {
-        const pull = (1 - radius) * (1 - radius);
-        const outward = pull / (radius * unit);
-        dx = (nx - ny * swirl) * outward;
-        dy = (ny + nx * swirl) * outward;
-      }
-      const index = (y * size + x) * 4;
-      image.data[index] = Math.round(127.5 + dx * 127.5);
-      image.data[index + 1] = Math.round(127.5 + dy * 127.5);
-      image.data[index + 2] = 128;
-      image.data[index + 3] = 255;
-    }
-  }
-  ctx.putImageData(image, 0, 0);
-  const svg = document.createElementNS(PINCH_NS, "svg");
-  svg.setAttribute("aria-hidden", "true");
-  svg.style.position = "absolute";
-  svg.style.width = "0";
-  svg.style.height = "0";
-  const filter = document.createElementNS(PINCH_NS, "filter");
-  filter.id = "singularity-pinch";
-  filter.setAttribute("x", "-10%");
-  filter.setAttribute("y", "-10%");
-  filter.setAttribute("width", "120%");
-  filter.setAttribute("height", "120%");
-  filter.setAttribute("color-interpolation-filters", "sRGB");
-  const map = document.createElementNS(PINCH_NS, "feImage");
-  map.setAttribute("href", canvas.toDataURL());
-  map.setAttribute("x", "0");
-  map.setAttribute("y", "0");
-  map.setAttribute("width", "100%");
-  map.setAttribute("height", "100%");
-  map.setAttribute("result", "map");
-  map.setAttribute("preserveAspectRatio", "none");
-  const disp = document.createElementNS(PINCH_NS, "feDisplacementMap");
-  disp.setAttribute("in", "SourceGraphic");
-  disp.setAttribute("in2", "map");
-  disp.setAttribute("scale", "0");
-  disp.setAttribute("xChannelSelector", "R");
-  disp.setAttribute("yChannelSelector", "G");
-  filter.append(map, disp);
-  svg.append(filter);
-  document.body.append(svg);
-  pinchMap = disp;
-  return true;
-}
-
 function applySuck(amount: number, reduced: boolean): void {
-  const frame = suckFrame(amount);
-  const targets = suckTargets();
-  const app = document.getElementById("app");
+  const t = Math.min(1, Math.max(0, amount));
+  setAmbientSuckProgress(reduced ? 0 : t);
+  clearAmbientCanvasChrome();
+  const streak = document.getElementById("streak");
+  const rings = streakRings();
+  const disk = document.querySelector(".streak-disk");
+  if (streak) {
+    streak.style.willChange = "";
+    streak.style.transform = "";
+    streak.style.filter = "";
+    streak.style.opacity = "";
+  }
+  for (const ring of rings) ring.style.filter = "";
+  if (disk instanceof HTMLElement) disk.style.translate = "";
   if (reduced) {
-    const opacity = String(1 - amount);
-    for (const el of targets) {
+    const opacity = String(1 - t);
+    for (const el of [...pageSuckTargets(), ...streakPieces()]) {
       el.style.willChange = "opacity";
       el.style.transform = "";
       el.style.filter = "";
@@ -1779,29 +2033,57 @@ function applySuck(amount: number, reduced: boolean): void {
     if (pinpoint) pinpoint.style.opacity = "0";
     return;
   }
-  const transform = `scale(${frame.scale}) rotate(${frame.rotateDeg}deg)`;
-  let pinchFilter = "";
-  if (pinchMap && frame.pinch > 0) {
-    const reach = Math.min(280, Math.min(window.innerWidth || 0, window.innerHeight || 0) * 0.42);
-    pinchMap.setAttribute("scale", String(Math.round(frame.pinch * reach)));
-    pinchFilter = "url(#singularity-pinch)";
+  if (t <= 0) {
+    for (const anchor of suckAnchors) {
+      anchor.el.style.transform = "";
+      anchor.el.style.transformOrigin = "";
+      anchor.el.style.filter = "";
+      anchor.el.style.opacity = "";
+    }
+    if (disk instanceof HTMLElement) disk.style.scale = "";
+    if (pinpoint) pinpoint.style.opacity = "0";
+    return;
   }
-  // A full-screen blur stalls Safari and the card never seems to arrive. The shrink is the suck.
-  const blur = !isTouchInput() && frame.blurPx > 0.15 ? `blur(${frame.blurPx.toFixed(2)}px)` : "";
-  for (const el of targets) {
-    el.style.willChange = "transform";
-    el.style.transform = transform;
-    el.style.opacity = String(frame.opacity);
-    el.style.filter = el === app ? [pinchFilter, blur].filter(Boolean).join(" ") : blur;
+  const clock = makeSuckClock(window.innerWidth, window.innerHeight);
+  // The ring canvas is not in this list and is not scaled. Each page box is
+  // sampled on the same swirl as the rings and scaled by how far those
+  // samples have fallen. The last 3% fades so only the glimmer remains.
+  const fade = t < 0.97 ? "" : String((1 - t) / 0.03);
+  for (const anchor of suckAnchors) {
+    const fit = suckBoxFit(t, {
+      left: anchor.left,
+      top: anchor.top,
+      width: anchor.width,
+      height: anchor.height,
+    }, clock);
+    const deg = (fit.angleRad * 180) / Math.PI;
+    anchor.el.style.willChange = "transform";
+    anchor.el.style.filter = "";
+    anchor.el.style.opacity = fade;
+    anchor.el.style.transformOrigin = "center";
+    anchor.el.style.transform = `translate(${fit.dx.toFixed(2)}px, ${fit.dy.toFixed(2)}px) rotate(${deg.toFixed(2)}deg) scale(${fit.scaleX.toFixed(4)}, ${fit.scaleY.toFixed(4)}) rotate(${(-deg).toFixed(2)}deg)`;
+  }
+  if (disk instanceof HTMLElement && diskOrigin) {
+    const fit = suckBoxFit(t, {
+      left: diskOrigin.left,
+      top: diskOrigin.top,
+      width: diskOrigin.width,
+      height: diskOrigin.height,
+    }, clock);
+    const screen = fxScreenScale();
+    const dx = fit.dx / screen.x;
+    const dy = fit.dy / screen.y;
+    disk.style.translate = `${dx.toFixed(2)}px ${dy.toFixed(2)}px`;
+    disk.style.scale = `${fit.scaleX.toFixed(4)} ${fit.scaleY.toFixed(4)}`;
   }
   const dot = ensurePinpoint();
-  const hot = amount <= 0.875 ? 0 : (amount - 0.875) / 0.125;
-  dot.style.opacity = String(hot);
+  dot.style.opacity = String(t * t);
 }
 
 function stopSuck(): void {
   window.cancelAnimationFrame(suckFrameId);
   suckFrameId = 0;
+  setAmbientSuckProgress(null);
   clearSuckStyles();
 }
 
@@ -1809,7 +2091,6 @@ function playSuck(inbound: boolean, done: () => void): void {
   window.cancelAnimationFrame(suckFrameId);
   const reduced = prefersStillMotion();
   const ms = inbound ? SINGULARITY_SUCK_MS : SINGULARITY_SPIT_MS;
-  if (!reduced) ensurePinch();
   const started = performance.now();
   const step = (now: number) => {
     if (!singularityLock) return;
@@ -1820,7 +2101,8 @@ function playSuck(inbound: boolean, done: () => void): void {
       return;
     }
     suckFrameId = 0;
-    for (const el of suckTargets()) el.style.willChange = "";
+    const streak = document.getElementById("streak");
+    for (const el of [...pageSuckTargets(), ...(streak ? [streak] : [])]) el.style.willChange = "";
     done();
   };
   applySuck(inbound ? 0 : 1, reduced);
@@ -2040,6 +2322,7 @@ function syncAnswerCaret(): void {
 form.addEventListener("submit", (event) => {
   event.preventDefault();
   resumeSound();
+  if (picker.open) return;
   if (singularityLock || glowLock) {
     input.value = "";
     syncAnswerCaret();
@@ -2089,7 +2372,7 @@ function refocusCommand(event: Event): void {
     return;
   }
   const target = event.target;
-  if (target instanceof Element && target.closest("#cmd, .answer-grid, .keypad, #mute")) return;
+  if (target instanceof Element && target.closest("#cmd, .answer-grid, .keypad, #mute, #music-note, #music-modal")) return;
   const touch = event instanceof PointerEvent && event.pointerType === "touch";
   if (!touch && event.type !== "click" && event.cancelable) event.preventDefault();
   input.focus({ preventScroll: true });
@@ -2102,17 +2385,24 @@ document.addEventListener("focusin", (event) => {
   if (phase.type !== "answer" || singularityLock) return;
   const target = event.target;
   if (target === input) return;
-  if (target instanceof Element && target.closest("#cmd, .answer-grid, .keypad, #mute, .singularity-card")) return;
+  if (target instanceof Element && target.closest("#cmd, .answer-grid, .keypad, #mute, #music-note, #music-modal, .singularity-card")) return;
   input.focus({ preventScroll: true });
 });
 document.addEventListener("click", (event) => {
   if (phase.type !== "welcome") return;
   // Enter already clicks the submit button. Ignore that click so it does not submit twice.
-  if (event.target instanceof Element && event.target.closest("#composer, .keypad")) return;
+  if (event.target instanceof Element && event.target.closest("#composer, .keypad, #music-note, #music-modal")) return;
   form.requestSubmit();
 });
 
 document.addEventListener("keydown", (event) => {
+  if (picker.open) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeMusicPicker(false);
+    }
+    return;
+  }
   if (singularityLock) {
     event.preventDefault();
     event.stopPropagation();
@@ -2163,6 +2453,9 @@ muteButton.addEventListener("click", (event) => {
   syncMuteButton();
 });
 
+bootSong();
+bindMusicPicker();
+syncMusicNote();
 window.setInterval(followPace, 250);
 
 function keypadQuery(): KeysetInput {

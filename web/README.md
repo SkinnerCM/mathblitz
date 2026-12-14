@@ -90,7 +90,7 @@ Nothing about a streak is on screen before 15 correct answers in a row. Then a l
 
 ## Music
 
-The music fades in after a few correct answers (see Rules). It is bright, major-key ambient trance at 80 BPM, split into six looping sections called evolutions. The first three are in C major and the last three in G major, so the later stages lift up a fifth. Each loop is 8 bars (24 s), has a soft synth pulse in 8th notes with an accent on each beat, and rises and falls inside itself, so it can repeat for as long as you stay at that stage. When your highest unlocked topic crosses the next threshold, the current loop plays to the end of its bar. Then a two-bar bridge leads into the next evolution. The bridge into glow carries the key change from C to G.
+The Gleam track fades in after a few correct answers (see Rules). It is bright, major-key ambient trance at 80 BPM, split into six looping sections called evolutions. The first three are in C major and the last three in G major, so the later stages lift up a fifth. Each loop is 8 bars (24 s), has a soft synth pulse in 8th notes with an accent on each beat, and rises and falls inside itself, so it can repeat for as long as you stay at that stage. When your highest unlocked topic crosses the next threshold, the current loop plays to the end of its bar. Then a two-bar bridge leads into the next evolution. The bridge into glow carries the key change from C to G.
 
 | Evolution | Key | Opens at topic level |
 | --- | --- | --- |
@@ -115,7 +115,7 @@ The renderer and `web/src/ui/evolutions.ts` must agree on BPM, loop length, and 
 
 ### Music credits
 
-The music was written for Math Blitz. It was composed under Colin Skinner's direction (keys, mood, structure and feedback) and generated in code by `tools/render_evolutions.py`, which was written with AI assistance (Grok). It contains no samples or recordings from anyone else. The tracks and the renderer are covered by this repository's MIT license, like the rest of the project. You may reuse them if you keep the copyright and license notice. Please credit "Music from Math Blitz by Colin Skinner" wherever you use them.
+The Gleam music was composed under Colin Skinner's direction (keys, mood, structure and feedback) and generated in code by `tools/render_evolutions.py`, which was written with AI assistance (Grok). The CC tracks **Skywave** and **Light the Lantern** were produced and written by **Colin Cartwright**; both are copyright-free. Colin Cartwright is not credited for Gleam. Gleam and the renderer are covered by this repository's MIT license, like the rest of the project. Skywave and Light the Lantern remain Colin Cartwright's copyright-free tracks. Please credit "Music from Math Blitz by Colin Skinner" for Gleam and Colin Cartwright as producer and writer for Skywave and Light the Lantern.
 
 ## Tests
 

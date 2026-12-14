@@ -136,6 +136,56 @@ export function thawPace(now: number): PaceSnapshot {
   return snapshot();
 }
 
+/**
+ * Momentum fields the song picker can put back.
+ * `stamps` is a copy. Callers treat the object as a snapshot, not a live view.
+ */
+export interface MomentumClock {
+  energy: number;
+  tempo: number;
+  tempoTarget: number;
+  steady: number;
+  paceGap: number;
+  decayLost: number;
+  stamps: number[];
+  lastTick: number;
+}
+
+export function readMomentumClock(): MomentumClock {
+  return {
+    energy,
+    tempo,
+    tempoTarget,
+    steady,
+    paceGap,
+    decayLost,
+    stamps: stamps.slice(),
+    lastTick,
+  };
+}
+
+/**
+ * Put the clock back to a saved answer, then forgive the wait since that answer.
+ * The last stamp lands on `now`, so idle decay does not resume at the old gap.
+ * Pair with `freezePace` while a menu is open and `thawPace` when it closes.
+ */
+export function writeMomentumClock(snapshot: MomentumClock, now: number): void {
+  energy = snapshot.energy;
+  tempo = snapshot.tempo;
+  tempoTarget = snapshot.tempoTarget;
+  steady = snapshot.steady;
+  paceGap = snapshot.paceGap;
+  decayLost = snapshot.decayLost;
+  const saved = snapshot.stamps.slice();
+  if (saved.length > 0 && Number.isFinite(now)) {
+    const delta = now - saved[saved.length - 1];
+    stamps = saved.map((stamp) => stamp + delta);
+  } else {
+    stamps = saved;
+  }
+  lastTick = Number.isFinite(now) ? now : snapshot.lastTick;
+}
+
 /** Remember the problem on screen so a hard one can be fluent without being fast. */
 export function setPaceLoad(next: PaceLoad): void {
   load = next;

@@ -5,8 +5,12 @@ import {
   SINGULARITY_SUCK_MS,
   TEASE_AT,
   createTease,
+  makeSuckClock,
+  suckFront,
+  suckPoint,
   noteCorrect,
   resetTease,
+  ringSuckPoint,
   suckFrame,
   teaseKeepsPlaying,
 } from "../web/src/ui/singularity";
@@ -28,31 +32,59 @@ describe("singularity tease session state", () => {
     expect(SINGULARITY_SPIT_MS).toBe(2000);
   });
 
-  it("keeps the black-hole fall gentle, then accelerates into a late collapse", () => {
-    const samples = [0, 0.25, 0.5, 0.7, 0.875, 1].map(suckFrame);
-    const scales = samples.map((frame) => frame.scale);
-    const opacities = samples.map((frame) => frame.opacity);
-
-    expect(samples[0]).toMatchObject({ scale: 1, rotateDeg: 0, opacity: 1 });
-    expect(opacities[3]).toBe(1);
-    expect(scales[4]).toBeLessThanOrEqual(0.1);
-    expect(scales[5]).toBeLessThanOrEqual(0.01);
-    for (let index = 1; index < samples.length; index += 1) {
-      expect(scales[index]).toBeLessThanOrEqual(scales[index - 1]);
-      expect(opacities[index]).toBeLessThanOrEqual(opacities[index - 1]);
-      expect(samples[index].rotateDeg).toBe(0);
-      expect(samples[index].pinch).toBeGreaterThanOrEqual(samples[index - 1].pinch);
+  it("never scales, filters, or fades the picture (the motion is the inside-out front)", () => {
+    // Accepted contract 64045/64061: a uniform scale is what flattened the disc.
+    for (const t of [0, 0.25, 0.5, 0.7, 0.875, 1]) {
+      expect(suckFrame(t)).toEqual({ scale: 1, rotateDeg: 0, pinch: 0, opacity: 1, blurPx: 0 });
     }
-    expect(samples[5].blurPx).toBeGreaterThan(samples[4].blurPx);
-    expect(samples[5].pinch).toBeGreaterThanOrEqual(samples[4].pinch);
   });
 
-  it("does not brake and restart at an internal phase boundary", () => {
-    const samples = Array.from({ length: 87 }, (_, index) => suckFrame(index / 100));
-    const scaleSpeed = samples.slice(1).map((frame, index) => samples[index].scale - frame.scale);
-    for (const frame of samples) expect(frame.rotateDeg).toBe(0);
-    for (let index = 1; index < scaleSpeed.length; index += 1) {
-      expect(scaleSpeed[index] + 1e-6).toBeGreaterThanOrEqual(scaleSpeed[index - 1] * 0.8);
+  // ringSuckPoint is what gyro.ts and motion.ts actually draw through.
+  it("ring points: unchanged at t=0, outer points wait while inner ones fall, all on the center at t=1", () => {
+    const center = { x: 640, y: 400 };
+    const reach = 400;
+    const inner = { x: 740, y: 400 };
+    const outer = { x: 1000, y: 400 };
+    expect(ringSuckPoint(0, outer, center, reach)).toEqual(outer);
+    // t=0.4: front at about 188 px. The inner point (r=100) is in; the outer (r=360) has not moved.
+    expect(ringSuckPoint(0.4, inner, center, reach)).toEqual(center);
+    expect(ringSuckPoint(0.4, outer, center, reach)).toEqual(outer);
+    for (const p of [inner, outer, { x: 640, y: -500 }, { x: 2400, y: 1300 }]) {
+      const done = ringSuckPoint(1, p, center, reach);
+      expect(Math.hypot(done.x - center.x, done.y - center.y)).toBeLessThan(1e-6);
+    }
+  });
+
+  it("ring points move straight in along their own ray (no twist)", () => {
+    const center = { x: 640, y: 400 };
+    const p = { x: 900, y: 150 };
+    const a0 = Math.atan2(p.y - center.y, p.x - center.x);
+    for (const t of [0.6, 0.8, 0.9, 0.95]) {
+      const q = ringSuckPoint(t, p, center, 400);
+      if (Math.hypot(q.x - center.x, q.y - center.y) < 1e-6) continue;
+      expect(Math.atan2(q.y - center.y, q.x - center.x)).toBeCloseTo(a0, 9);
+    }
+  });
+
+  it("pulls screen points, including ones off the edge, into the center", () => {
+    const clock = makeSuckClock(800, 600);
+    expect(suckPoint(0, 520, 300, clock)).toEqual({ x: 520, y: 300 });
+    // Off the top edge: still in place early, partly in later, on the center at the end.
+    expect(suckPoint(0.1, 400, -80, clock)).toEqual({ x: 400, y: -80 });
+    const late = suckPoint(0.95, 400, -80, clock);
+    expect(late.y).toBeGreaterThanOrEqual(-80);
+    expect(late.y).toBeLessThanOrEqual(300);
+    const done = suckPoint(1, 900, -200, clock);
+    expect(Math.hypot(done.x - 400, done.y - 300)).toBeLessThan(1e-6);
+  });
+
+  it("sweeps the front outward without braking or stepping back", () => {
+    const clock = makeSuckClock(1280, 800);
+    let prev = suckFront(0, clock);
+    for (let i = 1; i <= 400; i += 1) {
+      const next = suckFront(i / 400, clock);
+      expect(next).toBeGreaterThan(prev);
+      prev = next;
     }
   });
 

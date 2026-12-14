@@ -1,15 +1,25 @@
 let katex: typeof import("katex").default | null = null;
 let loading: Promise<void> | null = null;
 
-/** Load KaTeX and its fonts in a separate chunk. Tier 1 never calls this. */
+/**
+ * Load KaTeX in a separate chunk. Tier 1 never calls this.
+ * A font failure must not reject this promise. The first problem used to stay
+ * blank until the next Enter, because rendering waited on document.fonts.load
+ * and that load rejects when a KaTeX file 403s. The CSS import still starts
+ * the font download, and watchFit measures again when the faces arrive.
+ */
 export function loadKatex(): Promise<void> {
   if (katex) return Promise.resolve();
   if (!loading) {
-    loading = import("katex").then(async (mod) => {
-      await import("katex/dist/katex.min.css");
-      katex = mod.default;
-      await document.fonts.load("16px KaTeX_Main");
-    });
+    loading = import("katex")
+      .then(async (mod) => {
+        await import("katex/dist/katex.min.css");
+        katex = mod.default;
+      })
+      .catch((error: unknown) => {
+        loading = null;
+        throw error;
+      });
   }
   return loading;
 }

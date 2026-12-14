@@ -180,6 +180,8 @@ export function bindStreakSmoke(canvas: HTMLCanvasElement): SmokeHandle {
   /** Park the canvas on the digits. Returns the digit center in canvas pixels. */
   const origin = (): { x: number; y: number } | null => {
     if (!countEl || countEl.offsetWidth < 2 || canvas.clientWidth < 8) return null;
+    // The suck transform moves this canvas. Repainting the origin would snap the cloud back to the corner.
+    if (canvas.style.transform) return { x: canvas.clientWidth * 0.5, y: canvas.clientHeight * 0.5 };
     const cx = countEl.offsetLeft + countEl.offsetWidth * 0.5;
     const cy = countEl.offsetTop + countEl.offsetHeight * 0.42;
     const left = cx - canvas.clientWidth * 0.5;

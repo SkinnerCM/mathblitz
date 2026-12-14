@@ -2,6 +2,7 @@ import type { Pt, VisualSpec } from "../types";
 import { appearAmount } from "./appear";
 import { paintGyro } from "./gyro";
 import { setPaceMomentum } from "./pace";
+import { makeSuckClock, screenRingPoint } from "./singularity";
 
 const INK = "#d5dde6";
 const PAPER = "#e8eef6";
@@ -77,6 +78,29 @@ export function pauseAmbient(): void {
 
 export function resumeAmbient(): void {
   ambientPaused = false;
+}
+
+/** 0 at rest, 1 at the center. Null clears the fall. */
+let ambientSuck = 0;
+
+/**
+ * One suck frame. The idle loop stays paused for the tease card, so this is
+ * the only paint during the 4s suck and the rest-pose redraw when it stops.
+ */
+function paintSuckFrame(): void {
+  if (!ambientCanvas || ambientStopped) return;
+  paintAmbient(typeof performance === "undefined" ? 0 : performance.now());
+}
+
+export function setAmbientSuckProgress(amount: number | null): void {
+  ambientSuck = amount === null || !Number.isFinite(amount) ? 0 : Math.min(1, Math.max(0, amount));
+  paintSuckFrame();
+}
+
+/** Map one rest-pose sample through the shared front. Off-screen points are included. */
+function suckMap(x: number, y: number): { x: number; y: number } {
+  if (typeof window === "undefined") return { x, y };
+  return screenRingPoint(ambientSuck, { x, y }, window.innerWidth, window.innerHeight);
 }
 let motes: Mote[] = [];
 let sparks: Spark[] = [];
@@ -280,7 +304,7 @@ export function sideRingLayout(width: number, height: number): SideRingLayout {
   const halo = Math.min(36, Math.max(8, w * 0.03));
   const room = Math.max(16, (w * 0.5 - lane - halo - edge) / 2);
   const reach = Math.min(w * 0.15, h * 0.26, room);
-  const y = h * 0.46;
+  const y = h * 0.5;
   const left = w * 0.5 - lane - halo - reach;
   return {
     left: { x: left, y },
@@ -3236,10 +3260,7 @@ function strokeMorph(
   slot: number,
   spin: number,
 ): void {
-  const placed = morphOutline(rad, kind, shape, seed, slot, spin).map((point) => ({
-    x: cx + point.x,
-    y: cy + point.y,
-  }));
+  const placed = morphOutline(rad, kind, shape, seed, slot, spin).map((point) => suckMap(cx + point.x, cy + point.y));
   if (placed.length < 3) return;
   const mid = (index: number) => {
     const a = placed[index];
@@ -3293,11 +3314,14 @@ function paintKoch(
     const height = bump * 0.46 ** (level - 1);
     const tipX = midX + nx * height;
     const tipY = midY + ny * height;
+    const root = suckMap(x0, y0);
+    const tip = suckMap(tipX, tipY);
+    const end = suckMap(x1, y1);
     ctx.globalAlpha = alpha * (level < limit ? 0.9 : fade);
     ctx.beginPath();
-    ctx.moveTo(x0, y0);
-    ctx.lineTo(tipX, tipY);
-    ctx.lineTo(x1, y1);
+    ctx.moveTo(root.x, root.y);
+    ctx.lineTo(tip.x, tip.y);
+    ctx.lineTo(end.x, end.y);
     ctx.stroke();
     if (level === limit) return;
     fringe(x0, y0, tipX, tipY, level + 1);
@@ -3338,8 +3362,19 @@ function paintApollo(
       const shift = tier === 0 ? 0 : tier === 1 ? 0.5 : 0.25;
       const angle = spin * (tier % 2 === 0 ? 1 : -1) + ((i + shift) / count) * Math.PI * 2;
       const place = rad + (tier === 1 ? bubble * 0.25 : tier === 2 ? -bubble * 0.15 : 0);
+      const ox = cx + Math.cos(angle) * place;
+      const oy = cy + Math.sin(angle) * place;
       ctx.beginPath();
-      ctx.arc(cx + Math.cos(angle) * place, cy + Math.sin(angle) * place, bubble, 0, Math.PI * 2);
+      const steps = ambientSuck > 0 ? 36 : 0;
+      if (steps === 0) ctx.arc(ox, oy, bubble, 0, Math.PI * 2);
+      else {
+        for (let s = 0; s <= steps; s += 1) {
+          const around = (s / steps) * Math.PI * 2;
+          const at = suckMap(ox + Math.cos(around) * bubble, oy + Math.sin(around) * bubble);
+          if (s === 0) ctx.moveTo(at.x, at.y);
+          else ctx.lineTo(at.x, at.y);
+        }
+      }
       ctx.stroke();
     }
   }
@@ -3382,12 +3417,26 @@ function paintTorus(
     const light = 0.28 + 0.72 * (a.z * 0.5 + 0.5);
     ctx.globalAlpha = alpha * light;
     ctx.lineWidth = 1.15 + light * 2.2;
+    const from = suckMap(a.x, a.y);
+    const to = suckMap(b.x, b.y);
     ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(to.x, to.y);
     ctx.stroke();
   }
   ctx.restore();
+}
+
+/** One point of the spirograph, in unit space. Spin rotates the finished curve. */
+export function spiroPoint(angle: number, loops: number, spin: number): { x: number; y: number } {
+  const wheel = 1 / loops;
+  const pen = wheel * 0.78;
+  const turn = ((1 + wheel) / wheel) * angle;
+  const x = (1 + wheel) * Math.cos(angle) - pen * Math.cos(turn);
+  const y = (1 + wheel) * Math.sin(angle) - pen * Math.sin(turn);
+  const c = Math.cos(spin);
+  const s = Math.sin(spin);
+  return { x: x * c - y * s, y: x * s + y * c };
 }
 
 function paintSpiro(
@@ -3412,12 +3461,11 @@ function paintSpiro(
   ctx.lineWidth = 1.2;
   ctx.beginPath();
   for (let i = 0; i < SPIRO_SAMPLES; i += 1) {
-    const angle = (i / SPIRO_SAMPLES) * Math.PI * 2 + spin;
-    const turn = ((1 + wheel) / wheel) * angle;
-    const x = cx + ((1 + wheel) * Math.cos(angle) - pen * Math.cos(turn)) * scale;
-    const y = cy + ((1 + wheel) * Math.sin(angle) - pen * Math.sin(turn)) * scale;
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
+    const angle = (i / SPIRO_SAMPLES) * Math.PI * 2;
+    const point = spiroPoint(angle, loops, spin);
+    const at = suckMap(cx + point.x * scale, cy + point.y * scale);
+    if (i === 0) ctx.moveTo(at.x, at.y);
+    else ctx.lineTo(at.x, at.y);
   }
   ctx.closePath();
   ctx.stroke();
@@ -3438,10 +3486,6 @@ function ringScratch(source: HTMLCanvasElement): CanvasRenderingContext2D | null
   return off;
 }
 
-/**
- * The cluster fades out at its reach and around the clear center.
- * Both fades are gradients. Nothing is cut on a circle.
- */
 function softenRingBounds(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -3501,6 +3545,75 @@ function drawMomentumRings(
   shown = 0,
   edgeRoom = 0,
 ): void {
+  const suckNow = ambientSuck;
+  const viewW = typeof window === "undefined" ? 0 : window.innerWidth;
+  const viewH = typeof window === "undefined" ? 0 : window.innerHeight;
+  const sucked = (x: number, y: number) => screenRingPoint(suckNow, { x, y }, viewW, viewH);
+  const addRing = (rad: number, a0 = 0, a1 = Math.PI * 2) => {
+    if (!(suckNow > 0)) {
+      ctx.arc(cx, cy, rad, a0, a1);
+      return;
+    }
+    // Tear the ring into noodles. Each noodle's tip falls and shears ahead of
+    // its tail, and the ink is that spiral. Both ends meet at the center.
+    // A closed circle, or a straight line back to the unmapped ring, is clipped
+    // by the canvas: one rectangle, tops and bottoms cut off, only shrinking.
+    const span = Math.abs(a1 - a0);
+    const noodles = Math.max(1, Math.round((span / (Math.PI * 2)) * 11));
+    const slot = (a1 - a0) / noodles;
+    const ink = ctx.globalAlpha;
+    const width = ctx.lineWidth;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.shadowBlur = 0;
+    const onPage = (p: { x: number; y: number }) =>
+      viewW > 0 && viewH > 0 && p.x >= 1 && p.y >= 1 && p.x <= viewW - 1 && p.y <= viewH - 1;
+    for (let n = 0; n < noodles; n += 1) {
+      const bias = ((n * 3 + Math.round(rad * 10)) % 5) / 4;
+      const angle = a0 + slot * (n + 0.5);
+      const rests = [
+        { x: cx + Math.cos(angle) * rad, y: cy + Math.sin(angle) * rad },
+        {
+          x: cx + Math.cos(angle + 0.09) * rad * 1.08,
+          y: cy + Math.sin(angle + 0.09) * rad * 1.08,
+        },
+      ];
+      for (let edge = 0; edge < rests.length; edge += 1) {
+        const rest = rests[edge]!;
+        let headT = Math.min(1, suckNow / (0.28 + 0.2 * bias));
+        let tailT = suckNow ** (1.25 + 0.9 * bias);
+        if (tailT > headT) tailT = headT;
+        // The cropped top and bottom start outside the page. Walk the tail
+        // forward until that piece is on the page, then spiral in from there.
+        if (viewW > 0 && viewH > 0) {
+          let guard = 0;
+          while (tailT < headT - 0.015 && !onPage(screenRingPoint(tailT, rest, viewW, viewH)) && guard < 14) {
+            tailT += (headT - tailT) * 0.42;
+            guard += 1;
+          }
+        }
+        const steps = 48;
+        ctx.beginPath();
+        let moved = false;
+        for (let s = 0; s <= steps; s += 1) {
+          const u = tailT + ((headT - tailT) * s) / steps;
+          const p = screenRingPoint(u, rest, viewW, viewH);
+          // Start on the page. A later sample may arc past the edge; one
+          // clipped spiral is not the flat top and bottom of a whole ring.
+          if (!moved && viewW > 0 && viewH > 0 && !onPage(p)) continue;
+          if (!moved) ctx.moveTo(p.x, p.y);
+          else ctx.lineTo(p.x, p.y);
+          moved = true;
+        }
+        if (!moved) continue;
+        ctx.lineWidth = Math.max(1.15, width * (edge === 0 ? 0.72 : 0.4));
+        ctx.stroke();
+      }
+    }
+    ctx.lineWidth = width;
+    ctx.globalAlpha = ink;
+    ctx.beginPath();
+  };
   const host = ctx;
   const layer = ringScratch(host.canvas);
   if (layer) {
@@ -3527,6 +3640,11 @@ function drawMomentumRings(
     const inward = reach * 0.62;
     const inner = Math.max(0, rad - inward);
     const outer = rad + outward;
+    if (suckNow > 0) {
+      // A filled annulus is the clipped circle: a rectangle that only shrinks.
+      // The strands above are the pull. No solid disc.
+      return;
+    }
     const span = outer - inner;
     if (span < 4) return;
     const wash = ctx.createRadialGradient(cx, cy, inner, cx, cy, outer);
@@ -3556,7 +3674,7 @@ function drawMomentumRings(
     return `rgb(${channel(128, 236)}, ${channel(128, 244)}, ${channel(136, 255)})`;
   };
   const ripple = (rad: number, amount: number, kind: "sine" | "sine2") => {
-    if (amount < 0.04) return;
+    if (suckNow > 0 || amount < 0.04) return;
     const amp = rad * (0.012 + 0.04 * amount);
     ctx.beginPath();
     const steps = 96;
@@ -3566,10 +3684,9 @@ function drawMomentumRings(
         ? Math.sin(angle * 3 + spin) ** 2 * 2 - 1
         : Math.sin(angle * 5 + spin);
       const at = rad + amp * wave;
-      const x = cx + Math.cos(angle) * at;
-      const y = cy + Math.sin(angle) * at;
-      if (index === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+      const placed = sucked(cx + Math.cos(angle) * at, cy + Math.sin(angle) * at);
+      if (index === 0) ctx.moveTo(placed.x, placed.y);
+      else ctx.lineTo(placed.x, placed.y);
     }
     ctx.closePath();
     ctx.stroke();
@@ -3601,9 +3718,9 @@ function drawMomentumRings(
     ctx.lineWidth = 1.15 + haloNow * 0.35 + Math.min(1.2, flare * 0.35);
     ctx.globalAlpha = presence * local * beat;
     ctx.beginPath();
-    ctx.arc(cx, cy, pulsed, 0, Math.PI * 2);
+    addRing(pulsed);
     ctx.stroke();
-    if (saw && wave > 0.04) {
+    if (saw && wave > 0.04 && !(suckNow > 0)) {
       const points = 14;
       const trails = still ? 0 : 1 + Math.round(wave * 4);
       const bite = 0.07 + wave * 0.09;
@@ -3621,9 +3738,12 @@ function drawMomentumRings(
           const spread = bite * (lead ? 0.34 : 0.5 + trail * 0.04);
           const inner = pulsed - jut * 0.02;
           const outer = pulsed + jut * (lead ? 1 : 0.62);
-          ctx.moveTo(cx + Math.cos(angle - spread * 0.45) * inner, cy + Math.sin(angle - spread * 0.45) * inner);
-          ctx.lineTo(cx + Math.cos(angle) * outer, cy + Math.sin(angle) * outer);
-          ctx.lineTo(cx + Math.cos(angle + spread) * inner, cy + Math.sin(angle + spread) * inner);
+          const base = sucked(cx + Math.cos(angle - spread * 0.45) * inner, cy + Math.sin(angle - spread * 0.45) * inner);
+          const tip = sucked(cx + Math.cos(angle) * outer, cy + Math.sin(angle) * outer);
+          const tail = sucked(cx + Math.cos(angle + spread) * inner, cy + Math.sin(angle + spread) * inner);
+          ctx.moveTo(base.x, base.y);
+          ctx.lineTo(tip.x, tip.y);
+          ctx.lineTo(tail.x, tail.y);
         }
         ctx.stroke();
       }
@@ -3676,14 +3796,14 @@ function drawMomentumRings(
     ctx.globalAlpha = presence * arrived * Math.min(0.8, 0.22 + flare * 0.1);
     ctx.lineWidth = 1.15;
     ctx.beginPath();
-    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    addRing(rad);
     ctx.stroke();
     if (sign > 0) ripple(rad, arrived, "sine2");
     const arc = sign * spin * 0.42;
     ctx.globalAlpha = presence * arrived * Math.min(1, 0.5 + flare * 0.1);
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(cx, cy, rad, arc - 0.5, arc + 0.5);
+    addRing(rad, arc - 0.5, arc + 0.5);
     ctx.stroke();
     ctx.restore();
   };
@@ -3699,7 +3819,7 @@ function drawMomentumRings(
     ctx.globalAlpha = presence * arrive * Math.min(0.9, 0.28 + flare * 0.12);
     ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.arc(cx, cy, ring3, 0, Math.PI * 2);
+    addRing(ring3);
     ctx.stroke();
     ripple(ring3, arrive, "sine");
     const sweep = -spin * 0.42;
@@ -3708,7 +3828,7 @@ function drawMomentumRings(
     ctx.lineWidth = 2.2;
     ctx.strokeStyle = "rgb(255, 255, 255)";
     ctx.beginPath();
-    ctx.arc(cx, cy, ring3, sweep - 0.55, sweep + 0.55);
+    addRing(ring3, sweep - 0.55, sweep + 0.55);
     ctx.stroke();
     ctx.restore();
   }
@@ -3748,11 +3868,13 @@ function drawMomentumRings(
   ctx.restore();
   ctx.restore();
   if (layer && ringLayer) {
-    const glowReach = maxBloom * glowSpread;
-    const feather = glowSpread > 1
-      ? Math.min(220, Math.max(140, glowReach * 0.45))
-      : Math.min(56, Math.max(30, (outerInk + glowReach) * 0.1), (outerInk + glowReach) * 0.4);
-    softenRingBounds(layer, cx, cy, outerInk + glowReach, hole, stack[0], feather);
+    if (!(suckNow > 0)) {
+      const glowReach = maxBloom * glowSpread;
+      const feather = glowSpread > 1
+        ? Math.min(220, Math.max(140, glowReach * 0.45))
+        : Math.min(56, Math.max(30, (outerInk + glowReach) * 0.1), (outerInk + glowReach) * 0.4);
+      softenRingBounds(layer, cx, cy, outerInk + glowReach, hole, stack[0], feather);
+    }
     host.save();
     host.setTransform(1, 0, 0, 1, 0, 0);
     host.drawImage(ringLayer, 0, 0);
@@ -3766,7 +3888,8 @@ function strokeSolid(
   scale: number,
   alpha: number,
   still: boolean,
-  mesh?: Wireframe,
+  mesh: Wireframe | undefined,
+  mapPoint: (x: number, y: number) => { x: number; y: number },
 ): void {
   const model = mesh ?? WIREFRAMES[solid.kind];
   if (!model || alpha < 0.008) return;
@@ -3785,8 +3908,10 @@ function strokeSolid(
     if (!start || !end) continue;
     const a = projectPoint(turnPoint(start, solid.tilt, angle), solid.x, solid.y, solid.size * scale);
     const b = projectPoint(turnPoint(end, solid.tilt, angle), solid.x, solid.y, solid.size * scale);
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
+    const startAt = mapPoint(a.x, a.y);
+    const endAt = mapPoint(b.x, b.y);
+    ctx.moveTo(startAt.x, startAt.y);
+    ctx.lineTo(endAt.x, endAt.y);
   }
   ctx.stroke();
   ctx.restore();
@@ -3816,14 +3941,14 @@ function drawSolids(
         continue;
       }
       const alpha = Math.min(1, solid.age / 0.16) * Math.min(1, 0.35 + held) * presence;
-      strokeSolid(ctx, solid, 1, alpha, still);
+      strokeSolid(ctx, solid, 1, alpha, still, undefined, suckMap);
       keep.push(solid);
       continue;
     }
     if (solid.age >= solid.span) continue;
     const life = Math.sin((solid.age / solid.span) * Math.PI);
     const alpha = life * Math.min(1, 0.2 + held * 0.85 + solid.charge * 0.15) * presence;
-    strokeSolid(ctx, solid, swell, alpha, still);
+    strokeSolid(ctx, solid, swell, alpha, still, undefined, suckMap);
     keep.push(solid);
   }
   solids = keep;
@@ -3889,7 +4014,7 @@ function drawPlatonic(
     guest.vx = carrier.vx;
     guest.vy = carrier.vy;
     if (earned < guest.gate * momentumScale) continue;
-    strokeSolid(ctx, carrier, 1, presence * 0.9, still, guest.mesh);
+    strokeSolid(ctx, carrier, 1, presence * 0.9, still, guest.mesh, suckMap);
   }
 }
 
@@ -3911,9 +4036,11 @@ function drawEmbers(ctx: CanvasRenderingContext2D, dt: number, still: boolean): 
     ctx.globalAlpha = Math.max(0, life);
     ctx.strokeStyle = `rgb(${red}, ${green}, ${blue})`;
     ctx.lineWidth = 1.2;
+    const head = suckMap(ember.x, ember.y);
+    const tail = suckMap(ember.x - ember.vx * 0.04, ember.y - ember.vy * 0.04);
     ctx.beginPath();
-    ctx.moveTo(ember.x, ember.y);
-    ctx.lineTo(ember.x - ember.vx * 0.04, ember.y - ember.vy * 0.04);
+    ctx.moveTo(head.x, head.y);
+    ctx.lineTo(tail.x, tail.y);
     ctx.stroke();
     ctx.restore();
     keep.push(ember);
@@ -4026,11 +4153,15 @@ function paintAmbient(now: number): void {
   ctx.save();
   ctx.globalAlpha = presence;
   if (later) {
-    const wash = ctx.createRadialGradient(width * 0.5, 0, 8, width * 0.5, height * 0.15, Math.max(width, height) * 0.75);
-    wash.addColorStop(0, `rgba(90, 150, 210, ${Math.min(0.22, 0.02 + ambientEnergy * 0.08 + ambientLevel * 0.006)})`);
-    wash.addColorStop(1, "rgba(0, 0, 0, 0)");
-    ctx.fillStyle = wash;
-    ctx.fillRect(0, 0, width, height);
+    // Screen-space sky. It is not a ring sample, so a suck would leave it lit
+    // across the canvas after every mapped point has reached the center.
+    if (!(ambientSuck > 0)) {
+      const wash = ctx.createRadialGradient(width * 0.5, 0, 8, width * 0.5, height * 0.15, Math.max(width, height) * 0.75);
+      wash.addColorStop(0, `rgba(90, 150, 210, ${Math.min(0.22, 0.02 + ambientEnergy * 0.08 + ambientLevel * 0.006)})`);
+      wash.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = wash;
+      ctx.fillRect(0, 0, width, height);
+    }
     const drift = 0.35 + ambientEnergy * 1.35;
     for (const mote of motes) {
       if (!still) {
@@ -4041,9 +4172,10 @@ function paintAmbient(now: number): void {
           mote.x = Math.random() * width;
         }
       }
+      const moteAt = suckMap(mote.x, mote.y);
       ctx.fillStyle = `hsla(${mote.hue}, 70%, 76%, ${0.08 + ambientEnergy * 0.22})`;
       ctx.beginPath();
-      ctx.arc(mote.x, mote.y, mote.r, 0, Math.PI * 2);
+      ctx.arc(moteAt.x, moteAt.y, mote.r, 0, Math.PI * 2);
       ctx.fill();
     }
   } else if (!still) {
@@ -4066,9 +4198,11 @@ function paintAmbient(now: number): void {
       const light = spark.sat < 20 ? 94 : 70;
       ctx.strokeStyle = `hsla(${spark.hue}, ${spark.sat}%, ${light}%, ${alpha})`;
       ctx.lineWidth = spark.width;
+      const sparkAt = suckMap(spark.x, spark.y);
+      const sparkTail = suckMap(spark.x - spark.vx * spark.tail, spark.y - spark.vy * spark.tail);
       ctx.beginPath();
-      ctx.moveTo(spark.x, spark.y);
-      ctx.lineTo(spark.x - spark.vx * spark.tail, spark.y - spark.vy * spark.tail);
+      ctx.moveTo(sparkAt.x, sparkAt.y);
+      ctx.lineTo(sparkTail.x, sparkTail.y);
       ctx.stroke();
       keep.push(spark);
     }
@@ -4120,22 +4254,33 @@ function paintAmbient(now: number): void {
       fourth: fourthIn,
       fifth: fifthIn,
       still,
+      suck: ambientSuck,
     });
   } else {
     const bound = Math.min(width, height);
-    const cx = width * 0.5;
-    const cy = height * 0.42;
+    const clock = makeSuckClock(width, height);
+    const cx = clock.centerX;
+    const docked = dockedCenterY(height);
+    // The suck clock center, so the rings fall into their own middle.
+    // A phone keypad lifts that center. A computer does not.
+    const cy = docked ?? clock.centerY;
     // A fifth larger than the old cap, but not past the far corner of the screen.
     const planar = 1.2;
     const viewport = Math.hypot(cx, Math.max(cy, height - cy));
-    const ringBound = Math.min(bound * planar, viewport / 0.4);
+    // Teeth jut about 16% past the stroke. On a computer the cluster sits on the
+    // page center, so that ink has to stay on the page. A phone keeps the full
+    // reach and the lift above the keypad.
+    const pageRoom = Math.min(cx, cy, width - cx, height - cy);
+    const fit = docked === null ? Math.max(80, (pageRoom - 18) / 1.16) : viewport;
+    const ringBound = Math.min(bound * planar, viewport / 0.4, fit / 0.4);
     const scale = ringBound / Math.max(bound, 1);
     const radius = bound * (0.2 + stageNow.white * 0.015 + stageNow.glow * 0.012) * scale;
-    const edgeRoom = Math.min(Math.min(width * 0.46, height * 0.9) * planar, viewport);
+    const edgeCap = docked === null ? Math.min(pageRoom - 2, fit * 1.21) : viewport;
+    const edgeRoom = Math.min(Math.min(width * 0.46, height * 0.9) * planar, viewport, edgeCap);
     drawMomentumRings(
       ctx,
       cx,
-      dockedCenterY(height) ?? cy,
+      cy,
       radius,
       presence,
       stageNow.white,
@@ -4213,6 +4358,7 @@ export function syncAmbient(level: number, driveEnergy = 0, awake = false, drive
     const loop = (now: number) => {
       if (ambientStopped || !ambientCanvas) return;
       ambientFrame = requestAnimationFrame(loop);
+      // Paused covers the tease card. Suck frames come from setAmbientSuckProgress.
       if (document.hidden || ambientPaused) return;
       paintAmbient(now);
     };
