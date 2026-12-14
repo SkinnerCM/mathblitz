@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { gradeAnswer } from "../web/src/check";
-import { insertKey, keyset, radicalPieces } from "../web/src/ui/keypad";
+import { insertKey, keypadLayout, keyset, NUMERIC_PAD_TEMPLATE, paintKeypadGrid, radicalPieces } from "../web/src/ui/keypad";
 import type { Problem } from "../web/src/types";
 
 function numericProblem(answer: number): Problem {
@@ -173,6 +173,148 @@ describe("context-aware keypad keysets", () => {
     });
     expect(choiceKeys.map((key) => key.id)).toEqual(expect.arrayContaining(["choice:converges", "choice:diverges"]));
     expect(choiceKeys.find((key) => key.id === "choice:converges")?.insert).toBe("converges");
+  });
+});
+
+function painted(input: Parameters<typeof keyset>[0]) {
+  return keypadLayout(keyset(input)).map((plan) => {
+    const row = { className: "", style: { gridTemplateColumns: "", gridAutoFlow: "" } };
+    const buttons = plan.cells.map((cell) => ({ id: cell.key.id, style: { gridColumn: "" } }));
+    paintKeypadGrid(row, buttons, plan);
+    return {
+      shared: plan.shared,
+      className: row.className,
+      ids: buttons.map((button) => button.id),
+      template: row.style.gridTemplateColumns,
+      flow: row.style.gridAutoFlow,
+      columns: buttons.map((button) => button.style.gridColumn),
+    };
+  });
+}
+
+const DIGIT_IDS = ["7", "8", "9", "4", "5", "6", "1", "2", "3", "backspace", "menu", "0", "enter"];
+const DIGIT_SPANS = [
+  "span 2", "span 2", "span 2",
+  "span 2", "span 2", "span 2",
+  "span 2", "span 2", "span 2",
+  "span 1", "span 1", "span 2", "span 2",
+];
+
+function trackSums(columns: string[]): number[] {
+  const sums: number[] = [];
+  let sum = 0;
+  for (const column of columns) {
+    sum += Number(column.replace("span ", ""));
+    if (sum >= 6) {
+      sums.push(sum);
+      sum = 0;
+    }
+  }
+  if (sum > 0) sums.push(sum);
+  return sums;
+}
+
+describe("symmetric numeric keypad", () => {
+  it("paints four equal digit rows and a half-width backspace and menu", () => {
+    const rows = painted({
+      phase: "answer",
+      tierId: "arithmetic",
+      arithmeticOp: "add",
+      formatHint: "Enter an integer.",
+    });
+
+    expect(rows).toEqual([{
+      shared: true,
+      className: "pad-row pad-grid",
+      ids: DIGIT_IDS,
+      template: NUMERIC_PAD_TEMPLATE,
+      flow: "row",
+      columns: DIGIT_SPANS,
+    }]);
+    expect(trackSums(rows[0]?.columns ?? [])).toEqual([6, 6, 6, 6]);
+  });
+
+  it("keeps operator and symbol rows above the shared digit grid", () => {
+    const subtraction = painted({
+      phase: "answer",
+      tierId: "arithmetic",
+      arithmeticOp: "sub",
+      formatHint: "Enter an integer.",
+    });
+    expect(subtraction.map((row) => row.ids)).toEqual([
+      ["minus"],
+      DIGIT_IDS,
+    ]);
+    expect(subtraction[0]?.shared).toBe(false);
+    expect(subtraction[0]?.columns).toEqual([""]);
+    expect(subtraction[1]?.shared).toBe(true);
+    expect(subtraction[1]?.columns).toEqual(DIGIT_SPANS);
+
+    const trig = painted({ phase: "answer", tierId: "trigonometry", formatHint: "Enter an exact answer." });
+    expect(trig.map((row) => row.ids)).toEqual([
+      ["sqrt", "pi", "lparen", "rparen"],
+      ["minus", "dot", "slash", "comma"],
+      DIGIT_IDS,
+    ]);
+    expect(trig[2]?.shared).toBe(true);
+    expect(trig[2]?.template).toBe(NUMERIC_PAD_TEMPLATE);
+    expect(trig[2]?.columns).toEqual(DIGIT_SPANS);
+    expect(trig[2]?.className).toBe("pad-row pad-grid");
+    const digitIds = new Set(trig[2]?.ids ?? []);
+    for (const id of ["sqrt", "pi", "lparen", "rparen", "minus", "dot", "slash", "comma"]) {
+      expect(digitIds.has(id)).toBe(false);
+    }
+  });
+
+  it("keeps every key and leaves non-digit phases on the weighted action row", () => {
+    const samples = [
+      { phase: "answer", tierId: "arithmetic", arithmeticOp: "add", formatHint: "Enter an integer." },
+      { phase: "answer", tierId: "arithmetic", arithmeticOp: "sub", formatHint: "Enter an integer." },
+      { phase: "answer", tierId: "trigonometry", formatHint: "Enter an exact answer." },
+      { phase: "menu" },
+      { phase: "feedback" },
+      { phase: "ask-name" },
+      { phase: "secret" },
+      { phase: "confirm-reset" },
+      {
+        phase: "answer",
+        tierId: "calculus",
+        formatHint: "Choose one.",
+        choice: {
+          options: [
+            { token: "converges", label: "converges", letter: "C" },
+            { token: "diverges", label: "diverges", letter: "D" },
+          ],
+        },
+      },
+    ] as const;
+
+    for (const input of samples) {
+      const rows = painted(input);
+      expect(rows.flatMap((row) => row.ids).sort()).toEqual(keyset(input).map((key) => key.id).sort());
+    }
+
+    const menu = painted({ phase: "menu" });
+    expect(menu[0]?.ids).toEqual(["q", "keyboard"]);
+    expect(menu[0]?.shared).toBe(false);
+    expect(menu[1]).toMatchObject({
+      shared: true,
+      className: "pad-row pad-grid",
+      ids: ["7", "8", "9", "4", "5", "6", "1", "2", "3", "backspace", "0", "enter"],
+      template: NUMERIC_PAD_TEMPLATE,
+      columns: Array(12).fill("span 2"),
+    });
+    expect(trackSums(menu[1]?.columns ?? [])).toEqual([6, 6, 6, 6]);
+
+    expect(painted({ phase: "feedback" })).toEqual([{
+      shared: false,
+      className: "pad-row",
+      ids: ["menu", "enter"],
+      template: "repeat(2, minmax(0, 1fr))",
+      flow: "row",
+      columns: ["", ""],
+    }]);
+    expect(painted({ phase: "secret" }).at(-1)?.template).toBe("repeat(3, minmax(0, 1fr))");
   });
 });
 

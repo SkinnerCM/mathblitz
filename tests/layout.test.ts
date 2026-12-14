@@ -61,6 +61,37 @@ describe("responsive layout", () => {
     expect(style).toMatch(/#scroll\[data-mode="menu"\]\) \.streak\.is-on \.streak-count[\s\S]{0,120}opacity:\s*0/);
     expect(style).not.toMatch(/data-play="pre-algebra"\] \.scroll \{[^}]*top:\s*max\(0\.4rem/);
   });
+
+  it("puts a thin black cloud behind the white menu text", () => {
+    expect(style).toMatch(
+      /body:has\(#scroll\[data-mode="menu"\]\) \.log,[\s\S]{0,420}text-shadow:[\s\S]{0,160}0 0 8px rgba\(0, 0, 0, 0\.4\)/,
+    );
+    expect(style).toMatch(
+      /body:has\(#scroll\[data-cloud\]\) \.log,[\s\S]{0,360}0 0 8px rgba\(0, 0, 0, 0\.4\)/,
+    );
+  });
+
+  it("lets the blue and gold problem glow fade above and below the line", () => {
+    expect(style).toMatch(/body\.is-centered \.math\.fn-f \{[\s\S]{0,280}padding-block:\s*44px/);
+    expect(style).toMatch(/body\.is-centered \.math\.fn-g \{[\s\S]{0,180}padding-block:\s*44px/);
+    expect(style).toMatch(/drop-shadow\(0 0 12px rgba\(142, 200, 255, 0\.45\)\)/);
+    expect(style).toMatch(/drop-shadow\(0 0 12px rgba\(255, 210, 122, 0\.45\)\)/);
+  });
+
+  it("hides the on-screen pad while the phone keyboard is open", () => {
+    expect(style).toMatch(
+      /body\.touch-input\.keyboard-open \.keypad \{[^}]*display:\s*none/,
+    );
+  });
+
+  it("keeps phone pre-algebra and algebra type large enough", () => {
+    expect(style).toMatch(
+      /body\.touch-input\.is-centered \.math \{[^}]*font-size:\s*clamp\(30px, 8vw, 44px\)/,
+    );
+    expect(style).toMatch(
+      /body\.touch-input\.is-centered \.log \{[^}]*font-size:\s*clamp\(22px, 5\.8vw, 32px\)/,
+    );
+  });
 });
 
 describe("touch pre-algebra balance fallback", () => {
