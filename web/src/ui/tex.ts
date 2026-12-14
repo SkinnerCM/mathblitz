@@ -41,6 +41,34 @@ function inkWidth(formula: HTMLElement): number {
   return Math.max(formula.scrollWidth, Math.ceil(sum));
 }
 
+/** Phone type stays readable. Desktop may still step down to fit a long line. */
+export function typeFloorPx(touch: boolean): number {
+  return touch ? 24 : 10;
+}
+
+export function touchType(): boolean {
+  return document.body.classList.contains("touch-input")
+    || (window.matchMedia("(pointer: coarse)").matches && !window.matchMedia("(any-pointer: fine)").matches);
+}
+
+/**
+ * Scale a question that actually starts in the top band.
+ * A line parked beside the figure is already below that band, and squeezing it
+ * toward the band is what made phone type tiny.
+ */
+export function questionScale(
+  boxTop: number,
+  boxBottom: number,
+  boxHeight: number,
+  limit: number,
+  touch: boolean,
+): number {
+  const inBand = boxTop < limit - 8;
+  if (!(inBand && boxBottom > limit && boxHeight > 8)) return 1;
+  const fit = (limit - boxTop) / boxHeight;
+  return Math.max(touch ? 0.85 : 0.42, fit);
+}
+
 /** Shrink one row until its formula fits the column. Problems never scroll sideways. */
 function shrinkToWidth(row: HTMLElement): void {
   const formula = formulaOf(row);
@@ -49,14 +77,15 @@ function shrinkToWidth(row: HTMLElement): void {
   if (available < 8) return;
   let size = parseFloat(getComputedStyle(row).fontSize);
   if (!Number.isFinite(size) || size <= 0) return;
+  const floor = typeFloorPx(touchType());
   for (let pass = 0; pass < 8; pass += 1) {
     const needed = inkWidth(formula);
     if (needed <= available + 1) return;
     const scaled = size * ((available - 1) / needed);
     // A stale layout read repeats the same width. Step down anyway.
     size = scaled < size - 0.25 ? scaled : size * 0.92;
-    if (size < 10) {
-      row.style.fontSize = "10px";
+    if (size < floor) {
+      row.style.fontSize = `${floor}px`;
       return;
     }
     row.style.fontSize = `${size}px`;
@@ -109,11 +138,11 @@ function fitBlock(host: HTMLElement): void {
   for (const row of rows) row.style.fontSize = "";
   const box = block.getBoundingClientRect();
   const limit = window.innerHeight * 0.23;
-  const scale = box.bottom > limit && box.height > 8
-    ? Math.max(0.42, (limit - box.top) / box.height)
-    : 1;
+  const touch = touchType();
+  const scale = questionScale(box.top, box.bottom, box.height, limit, touch);
+  const floor = typeFloorPx(touch);
   for (const row of rows) {
-    const size = parseFloat(getComputedStyle(row).fontSize) * scale;
+    const size = Math.max(floor, parseFloat(getComputedStyle(row).fontSize) * scale);
     row.style.fontSize = `${size}px`;
     shrinkToWidth(row);
   }

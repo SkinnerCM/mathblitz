@@ -865,6 +865,166 @@ function bounds(points: readonly Pt[]): Bounds {
   return { minX: minX - padX, maxX: maxX + padX, minY: minY - padY, maxY: maxY + padY };
 }
 
+interface Quad {
+  a: number;
+  b: number;
+  c: number;
+}
+
+/** Least squares y = ax² + bx + c. The stored samples are a coarse polyline. */
+function fitQuadratic(points: readonly Pt[]): Quad | null {
+  let n = 0;
+  let sumX = 0;
+  for (const point of points) {
+    if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) continue;
+    n += 1;
+    sumX += point.x;
+  }
+  if (n < 3) return null;
+  const origin = sumX / n;
+  let u2 = 0;
+  let u3 = 0;
+  let u4 = 0;
+  let y0 = 0;
+  let y1 = 0;
+  let y2 = 0;
+  for (const point of points) {
+    if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) continue;
+    const u = point.x - origin;
+    const uu = u * u;
+    u2 += uu;
+    u3 += uu * u;
+    u4 += uu * uu;
+    y0 += point.y;
+    y1 += point.y * u;
+    y2 += point.y * uu;
+  }
+  const rows = [
+    [u4, u3, u2, y2],
+    [u3, u2, 0, y1],
+    [u2, 0, n, y0],
+  ];
+  for (let col = 0; col < 3; col += 1) {
+    let pivot = col;
+    for (let row = col + 1; row < 3; row += 1) {
+      if (Math.abs(rows[row][col]) > Math.abs(rows[pivot][col])) pivot = row;
+    }
+    if (Math.abs(rows[pivot][col]) < 1e-8) return null;
+    if (pivot !== col) {
+      const swap = rows[col];
+      rows[col] = rows[pivot];
+      rows[pivot] = swap;
+    }
+    const scale = rows[col][col];
+    for (let k = col; k < 4; k += 1) rows[col][k] /= scale;
+    for (let row = 0; row < 3; row += 1) {
+      if (row === col) continue;
+      const factor = rows[row][col];
+      for (let k = col; k < 4; k += 1) rows[row][k] -= factor * rows[col][k];
+    }
+  }
+  const lead = rows[0][3];
+  const tilt = rows[1][3];
+  const lift = rows[2][3];
+  const quad = {
+    a: lead,
+    b: tilt - 2 * lead * origin,
+    c: lead * origin * origin - tilt * origin + lift,
+  };
+  if (![quad.a, quad.b, quad.c].every(Number.isFinite) || Math.abs(quad.a) < 1e-6) return null;
+  return quad;
+}
+
+function quadY(quad: Quad, x: number): number {
+  return quad.a * x * x + quad.b * x + quad.c;
+}
+
+/** Exact parabolic arc from x0 to x1. A quadratic Bezier is a parabola. */
+export function parabolaArc(a: number, b: number, c: number, x0: number, x1: number): [Pt, Pt, Pt] {
+  const y = (x: number) => a * x * x + b * x + c;
+  const y0 = y(x0);
+  const y1 = y(x1);
+  const mid = (x0 + x1) / 2;
+  return [
+    { x: x0, y: y0 },
+    { x: mid, y: 2 * y(mid) - 0.5 * (y0 + y1) },
+    { x: x1, y: y1 },
+  ];
+}
+
+function quadraticVertex(quad: Quad): Pt {
+  const x = -quad.b / (2 * quad.a);
+  return { x, y: quad.a * x * x + quad.b * x + quad.c };
+}
+
+function quadraticRoots(quad: Quad): Pt[] {
+  const disc = quad.b * quad.b - 4 * quad.a * quad.c;
+  if (disc < 0) return [];
+  const root = Math.sqrt(disc);
+  const denom = 2 * quad.a;
+  const left = (-quad.b - root) / denom;
+  const right = (-quad.b + root) / denom;
+  if (Math.abs(left - right) < 1e-6) return [{ x: left, y: 0 }];
+  return left < right
+    ? [{ x: left, y: 0 }, { x: right, y: 0 }]
+    : [{ x: right, y: 0 }, { x: left, y: 0 }];
+}
+
+function frameAround(xs: readonly number[], vertexY: number): { minX: number; maxX: number; minY: number; maxY: number } {
+  let minX = Math.min(...xs);
+  let maxX = Math.max(...xs);
+  const gap = Math.max(maxX - minX, 3);
+  const padX = gap * 0.42;
+  minX -= padX;
+  maxX += padX;
+  let minY = Math.min(vertexY, 0);
+  let maxY = Math.max(vertexY, 0);
+  const ySpan = Math.max(maxY - minY, gap * 0.45);
+  const padY = ySpan * 0.18;
+  return { minX, maxX, minY: minY - padY, maxY: maxY + padY };
+}
+
+function parabolaVertex(points: readonly Pt[]): Pt {
+  const mid = points[Math.floor(points.length / 2)] ?? points[0];
+  const openUp = mid.y <= ((points[0]?.y ?? 0) + (points[points.length - 1]?.y ?? 0)) / 2;
+  let vertex = points[0];
+  for (const point of points) {
+    if (openUp ? point.y < vertex.y : point.y > vertex.y) vertex = point;
+  }
+  return vertex;
+}
+
+/** Roots and the vertex, with room around them. The sampled arms run far off
+ *  and would pinch those roots together. */
+export function parabolaBounds(points: readonly Pt[]): { minX: number; maxX: number; minY: number; maxY: number } {
+  if (points.length === 0) return { minX: -1, maxX: 1, minY: -1, maxY: 1 };
+  const quad = fitQuadratic(points);
+  if (quad) {
+    const vertex = quadraticVertex(quad);
+    const roots = quadraticRoots(quad);
+    const xs = roots.length > 0 ? roots.map((point) => point.x) : [vertex.x];
+    xs.push(vertex.x);
+    return frameAround(xs, vertex.y);
+  }
+  const vertex = parabolaVertex(points);
+  const xs = axisCrossings(points).map((point) => point.x);
+  xs.push(vertex.x);
+  return frameAround(xs, vertex.y);
+}
+
+/** Dense samples of the fitted parabola. The stored points are a few straight chords. */
+export function smoothParabola(points: readonly Pt[], steps = 200): Pt[] | null {
+  const quad = fitQuadratic(points);
+  if (!quad) return null;
+  const box = parabolaBounds(points);
+  const out: Pt[] = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const x = box.minX + ((box.maxX - box.minX) * i) / steps;
+    out.push({ x, y: quad.a * x * x + quad.b * x + quad.c });
+  }
+  return out;
+}
+
 /** The open band between the question and the answer line. Data padding is separate (~10%). */
 function plotFrame(width: number, height: number): { left: number; right: number; top: number; bottom: number } {
   let top = Math.max(18, height * 0.05);
@@ -941,6 +1101,29 @@ function axes(ctx: CanvasRenderingContext2D, map: (point: Pt) => Pt, box: Bounds
   ctx.restore();
 }
 
+function strokeParabola(
+  ctx: CanvasRenderingContext2D,
+  quad: Quad,
+  x0: number,
+  x1: number,
+  map: (point: Pt) => Pt,
+): void {
+  if (!(x1 > x0)) return;
+  const pieces = 48;
+  ctx.beginPath();
+  for (let i = 0; i < pieces; i += 1) {
+    const from = x0 + ((x1 - x0) * i) / pieces;
+    const to = x0 + ((x1 - x0) * (i + 1)) / pieces;
+    const [p0, control, p2] = parabolaArc(quad.a, quad.b, quad.c, from, to);
+    const start = map(p0);
+    const handle = map(control);
+    const end = map(p2);
+    if (i === 0) ctx.moveTo(start.x, start.y);
+    ctx.quadraticCurveTo(handle.x, handle.y, end.x, end.y);
+  }
+  ctx.stroke();
+}
+
 function strokePartial(ctx: CanvasRenderingContext2D, pts: readonly Pt[], portion: number): void {
   if (pts.length < 2 || portion <= 0) return;
   const scaled = Math.min(1, portion) * (pts.length - 1);
@@ -1003,6 +1186,7 @@ function positive(raw: string | undefined, fallback: number): number {
 }
 
 function readingSize(width: number): number {
+  if (phoneCanvas()) return Math.max(22, Math.min(30, Math.round(width * 0.058)));
   return Math.max(16, Math.min(22, Math.round(width * 0.02)));
 }
 
@@ -1287,37 +1471,58 @@ function drawPlot(
   const algebra2 = tier === "algebra-2";
   const exponential = /^y = \d+\^x$/.test(spec.caption ?? "");
   const parabola = algebra2 && !exponential && spec.points.length > 2;
+  const quad = parabola ? fitQuadratic(spec.points) : null;
+  const curve = quad ? smoothParabola(spec.points) ?? spec.points : spec.points;
   const pins = (spec.pins ?? []).flatMap((pin) => {
-    const y = curveY(spec.points, pin.x);
+    const y = curveY(curve, pin.x);
     return y === undefined ? [] : [{ x: pin.x, y, label: pin.label ?? "?" }];
   });
-  const crossings = parabola ? axisCrossings(spec.points).map((point) => ({ ...point, label: "?" })) : [];
+  const crossings = quad
+    ? quadraticRoots(quad).map((point) => ({ ...point, label: "?" }))
+    : [];
   const marks = [...(spec.marks ?? []), ...pins, ...crossings];
   const area = spec.area;
   const framed = area
     ? [...spec.points, ...marks, { x: area.from, y: 0 }, { x: area.to, y: 0 }]
     : [...spec.points, ...marks];
-  const box = bounds(framed);
+  const box = quad ? parabolaBounds(spec.points) : bounds(framed);
   const map = equalMapper(box, width, height);
   axes(ctx, map, box, width, height);
   const reveal = intro(time, 1.15);
   if (area && reveal > 0.02) shadeArea(ctx, spec.points, area, map, reveal);
-  const pts = spec.points.map(map);
+  const pts = curve.map(map);
   ctx.save();
+  if (parabola) {
+    const frame = plotFrame(width, height);
+    ctx.beginPath();
+    ctx.rect(frame.left, frame.top, width - frame.left - frame.right, height - frame.top - frame.bottom);
+    ctx.clip();
+  }
   ctx.lineWidth = 3.4;
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
   ctx.strokeStyle = algebra2 ? GOLD : tier === "calculus" ? BLUE : LINE;
   ctx.shadowColor = ctx.strokeStyle;
   ctx.shadowBlur = 16;
-  if (algebra2) {
+  if (quad) {
+    const xStart = box.minX;
+    const xEnd = box.minX + (box.maxX - box.minX) * reveal;
     ctx.save();
     ctx.globalAlpha = 0.32;
     ctx.shadowBlur = 0;
-    strokePartial(ctx, pts, 1);
+    strokeParabola(ctx, quad, box.minX, box.maxX, map);
     ctx.restore();
+    strokeParabola(ctx, quad, xStart, xEnd, map);
+  } else {
+    if (algebra2) {
+      ctx.save();
+      ctx.globalAlpha = 0.32;
+      ctx.shadowBlur = 0;
+      strokePartial(ctx, pts, 1);
+      ctx.restore();
+    }
+    strokePartial(ctx, pts, reveal);
   }
-  strokePartial(ctx, pts, reveal);
   ctx.restore();
   if (tier === "precalculus" && (spec.caption ?? "").startsWith("f(x)") && (spec.marks?.length ?? 0) >= 2) {
     const leftMark = spec.marks?.[0];
@@ -1339,17 +1544,17 @@ function drawPlot(
     }
   }
   if (pts.length > 1 && !settled(time)) {
-    const traveler = along(pts, reveal * 0.999);
+    const traveler = quad
+      ? map({
+          x: box.minX + (box.maxX - box.minX) * reveal * 0.999,
+          y: quadY(quad, box.minX + (box.maxX - box.minX) * reveal * 0.999),
+        })
+      : along(pts, reveal * 0.999);
     const pulse = 7 + Math.sin(time * 3.1) * (tier === "algebra-2" ? 1.2 : 0.4);
     dot(ctx, traveler, GOLD, pulse);
   }
   if (parabola) {
-    const mid = spec.points[Math.floor(spec.points.length / 2)];
-    const openUp = mid.y <= (spec.points[0].y + spec.points[spec.points.length - 1].y) / 2;
-    let vertex = spec.points[0];
-    for (const point of spec.points) {
-      if (openUp ? point.y < vertex.y : point.y > vertex.y) vertex = point;
-    }
+    const vertex = quad ? quadraticVertex(quad) : parabolaVertex(spec.points);
     const mapped = map(vertex);
     const axisTop = map({ x: vertex.x, y: box.maxY });
     const axisBottom = map({ x: vertex.x, y: box.minY });
@@ -1363,9 +1568,6 @@ function drawPlot(
     ctx.stroke();
     ctx.restore();
     dot(ctx, mapped, "#fff6dc", 7);
-    const labelX = Math.min(width - 70, mapped.x + 70);
-    const labelY = mapped.y - 42;
-    tag(ctx, "vertex", labelX, labelY < 88 ? mapped.y + 42 : labelY, 22);
   } else if (algebra2) {
     ctx.save();
     ctx.strokeStyle = "rgba(255, 154, 213, 0.75)";
@@ -1655,6 +1857,53 @@ function squareOn(
   ctx.stroke();
 }
 
+/**
+ * Vertical band for a figure. The legacy band stays when it already clears the
+ * question and the keypad. Otherwise the figure moves into the open gap.
+ */
+export function shapeBand(
+  height: number,
+  legacyTopRatio: number,
+  legacyBottomRatio: number,
+  obstacleTop: number,
+  obstacleBottom: number,
+): { top: number; height: number } {
+  const legacyTop = height * legacyTopRatio;
+  const legacyBottom = height * legacyBottomRatio;
+  const legacyH = Math.max(40, height - legacyTop - legacyBottom);
+  if (legacyTop >= obstacleTop - 1 && legacyBottom >= obstacleBottom - 1) {
+    return { top: legacyTop, height: legacyH };
+  }
+  const bottom = Math.max(0, obstacleBottom);
+  const top = Math.max(0, Math.min(obstacleTop, height - bottom - 40));
+  return { top, height: Math.max(40, height - top - bottom) };
+}
+
+/** Question on top, answer and phone keypad below. Both values are insets. */
+function shapeObstacles(height: number): { top: number; bottom: number } {
+  let top = Math.max(16, height * 0.06);
+  let bottom = Math.max(16, height * 0.08);
+  const canvas = document.querySelector("canvas.live-canvas");
+  if (canvas instanceof HTMLElement) {
+    const rect = canvas.getBoundingClientRect();
+    const question = document.querySelector("#scroll .log");
+    if (question instanceof HTMLElement) {
+      const box = question.getBoundingClientRect();
+      if (box.height > 4 && box.bottom > rect.top) top = Math.max(top, box.bottom - rect.top + 16);
+    }
+    const composer = document.querySelector("#composer");
+    if (composer instanceof HTMLElement) {
+      const box = composer.getBoundingClientRect();
+      if (box.height > 4 && box.top < rect.bottom) bottom = Math.max(bottom, rect.bottom - box.top + 14);
+    }
+  }
+  const dock = dockedCenterY(height) === null
+    ? 0
+    : Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--keypad-h"));
+  if (Number.isFinite(dock) && dock > 0) bottom = Math.max(bottom, dock + 64);
+  return { top, bottom };
+}
+
 function drawShape(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -1663,8 +1912,10 @@ function drawShape(
   spec: Extract<VisualSpec, { kind: "shape" }>,
 ): void {
   const progress = intro(time, 1.45);
-  const bandTop = height * 0.24;
-  const bandH = height * 0.48;
+  const obstacles = shapeObstacles(height);
+  const band = shapeBand(height, 0.24, 0.28, obstacles.top, obstacles.bottom);
+  const bandTop = band.top;
+  const bandH = band.height;
   const cx = width / 2;
   const cy = bandTop + bandH / 2;
   ctx.save();
@@ -1728,7 +1979,11 @@ function drawShape(
     const maxX = ratioFrame ? run * 1.22 : run;
     const minY = ratioFrame ? -run * 0.22 : -run;
     const maxY = ratioFrame ? rise * 1.28 : rise;
-    const frame = plotFrame(width, height);
+    let frame = plotFrame(width, height);
+    if (obstacles.bottom - frame.bottom > 24 || obstacles.top - frame.top > 24) {
+      const side = Math.max(24, Math.min(64, width * 0.06));
+      frame = { left: side, right: side, top: obstacles.top, bottom: obstacles.bottom };
+    }
     const availW = Math.max(1, width - frame.left - frame.right);
     const availH = Math.max(1, height - frame.top - frame.bottom);
     const scale = Math.min(availW / (maxX - minX), availH / (maxY - minY));
@@ -1894,9 +2149,10 @@ function drawCircle(
   richer: boolean,
   text: string | undefined,
 ): void {
-  const bandTop = height * 0.22;
-  const bandBottom = height * 0.68;
-  const bandH = Math.max(40, bandBottom - bandTop);
+  const obstacles = shapeObstacles(height);
+  const band = shapeBand(height, 0.22, 0.32, obstacles.top, obstacles.bottom);
+  const bandTop = band.top;
+  const bandH = band.height;
   const radius = Math.max(28, Math.min(width * 0.16, bandH * 0.42));
   const cy = bandTop + bandH / 2;
   const cx = Math.min(width * (richer ? 0.28 : 0.32), width * 0.42);
@@ -2181,6 +2437,18 @@ function splitExpression(expr: string): { left: string; op: string; right: strin
   return { left: match[1], op: match[2] === "-" ? "−" : "+", right: match[3] };
 }
 
+/**
+ * Baseline for the two terms. On a phone the question sits under the brace.
+ * When the keypad pushes that question up, the expression moves with it.
+ */
+export function likeTermsBaseline(height: number, size: number, questionTop: number | null, phone: boolean): number {
+  const preferred = phone ? height * 0.42 : height * 0.48;
+  if (!phone || questionTop === null) return preferred;
+  const braceBottom = size * 0.72 + 26;
+  const limit = questionTop - braceBottom - 16;
+  return Math.max(height * 0.18, Math.min(preferred, limit));
+}
+
 /** Two like terms in one expression. No beam and no pans, so it is not an equation. */
 function drawLikeTerms(
   ctx: CanvasRenderingContext2D,
@@ -2205,8 +2473,15 @@ function drawLikeTerms(
   const opW = ctx.measureText(parts.op).width;
   const total = leftW + gap + opW + gap + rightW;
   const origin = width / 2 - total / 2;
-  /* On a phone the question and the answer sit just under this expression. */
-  const y = phoneCanvas() ? height * 0.42 : height * 0.48;
+  let questionTop: number | null = null;
+  const canvas = document.querySelector("canvas.live-canvas");
+  const question = document.querySelector("#scroll .log");
+  if (canvas instanceof HTMLElement && question instanceof HTMLElement) {
+    const box = question.getBoundingClientRect();
+    const rect = canvas.getBoundingClientRect();
+    if (box.height > 4 && box.bottom > rect.top) questionTop = box.top - rect.top;
+  }
+  const y = likeTermsBaseline(height, size, questionTop, phoneCanvas());
   tag(ctx, parts.left, origin + leftW / 2, y, size);
   ctx.font = `600 ${Math.round(size * 0.72)}px ${SANS}`;
   ctx.fillStyle = "rgba(232, 238, 246, 0.8)";
@@ -2280,9 +2555,10 @@ function drawBalance(
     ctx.lineTo(x, y - 10);
     ctx.stroke();
     const room = Math.max(56, 2 * Math.min(at.x - 10, width - at.x - 10));
-    let fontSize = Math.min(56, Math.max(width >= 700 ? 36 : 17, width * 0.04));
+    const phone = phoneCanvas();
+    let fontSize = Math.min(56, Math.max(phone ? 24 : width >= 700 ? 36 : 17, width * (phone ? 0.055 : 0.04)));
     ctx.font = `600 ${Math.round(fontSize)}px ${SANS}`;
-    while (fontSize > 15 && ctx.measureText(text).width > room) {
+    while (fontSize > (phone ? 20 : 15) && ctx.measureText(text).width > room) {
       fontSize -= 1;
       ctx.font = `600 ${Math.round(fontSize)}px ${SANS}`;
     }

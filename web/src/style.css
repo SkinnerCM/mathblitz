@@ -336,6 +336,22 @@ body.is-awake:not(.is-centered):has(#scroll[data-mode="menu"]) .status {
   opacity: 0;
 }
 
+/* Thin black cloud on the white menu glyphs. The rings stay visible past the letters.
+   Setup screens (level, digits, name, board) use the same cloud before a problem starts. */
+body:has(#scroll[data-mode="menu"]) .log,
+body:has(#scroll[data-mode="menu"]) .composer,
+body:has(#scroll[data-mode="menu"]) .prompt,
+body:has(#scroll[data-cloud]) .log,
+body:has(#scroll[data-cloud]) .composer,
+body:has(#scroll[data-cloud]) .prompt,
+body:has(#scroll[data-cloud]) .choices button {
+  text-shadow:
+    0 0 1px #000,
+    0 0 2px #000,
+    0 0 4px rgba(0, 0, 0, 0.9),
+    0 0 8px rgba(0, 0, 0, 0.4);
+}
+
 body:has(#scroll[data-mode="menu"]) .streak .streak-count,
 body:has(#scroll[data-mode="menu"]) .streak .streak-word,
 body:has(#scroll[data-mode="menu"]) .streak.is-on .streak-count,
@@ -2322,6 +2338,9 @@ body.is-centered .math.fn-f .katex {
 }
 
 body.is-centered .math.fn-f {
+  /* The row clips overflow. This padding keeps the blue blur inside the box
+     so the top and bottom fade the same way the sides do. */
+  padding-block: 44px;
   filter:
     drop-shadow(0 0 1px #8ec8ff)
     drop-shadow(0 0 4px rgba(142, 200, 255, 0.9))
@@ -2336,6 +2355,7 @@ body.is-centered .math.fn-g .katex {
 }
 
 body.is-centered .math.fn-g {
+  padding-block: 44px;
   filter:
     drop-shadow(0 0 1px #ffd27a)
     drop-shadow(0 0 4px rgba(255, 210, 122, 0.9))
@@ -2530,6 +2550,20 @@ body.touch-input.is-centered[data-play="pre-algebra"] .math:not(.fn-f):not(.fn-g
     drop-shadow(-1px 0 0 #fff);
 }
 
+/* Phone questions stay large enough to read. Pixels, so the 15px narrow-screen
+   root does not shrink them. Desktop sizes are unchanged. */
+body.touch-input.is-centered .log {
+  font-size: clamp(22px, 5.8vw, 32px);
+}
+
+body.touch-input.is-centered .math {
+  font-size: clamp(30px, 8vw, 44px);
+}
+
+body.touch-input.is-centered[data-play="linear-algebra"] .log {
+  font-size: clamp(22px, 5.4vw, 28px);
+}
+
 /* Touch dock. In flow under the arithmetic column, and pinned to the bottom
    once the playfield is centered. --keypad-h lifts the answer above it. */
 .radical-preview {
@@ -2553,9 +2587,9 @@ body.touch-input.is-centered[data-play="pre-algebra"] .math:not(.fn-f):not(.fn-g
 body.touch-input .keypad {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding-top: 8px;
-  padding-bottom: max(8px, env(safe-area-inset-bottom));
+  gap: 4px;
+  padding-top: 4px;
+  padding-bottom: max(4px, env(safe-area-inset-bottom));
   border: none;
   border-top: none;
   box-shadow: none;
@@ -2639,11 +2673,21 @@ body.touch-input:not(.is-centered) .choices:not(:empty) {
 
 body.touch-input .pad-row {
   display: grid;
-  gap: 6px;
+  gap: 4px;
+  grid-auto-rows: 36px;
+  align-content: start;
+}
+
+/* One grid for 7–9, 4–6, 1–3, and the bottom row, so those columns share tracks.
+   Row height is fixed so the dock cannot stretch up over the question. */
+body.touch-input .pad-grid {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-auto-flow: row;
 }
 
 body.touch-input .pad-key {
-  min-height: 44px;
+  min-height: 0;
+  height: 100%;
   margin: 0;
   padding: 0 4px;
   border: 1px solid var(--line);
@@ -2691,10 +2735,15 @@ body.touch-input .pad-key.is-keyboard {
   letter-spacing: 0.01em;
 }
 
-/* The phone keyboard covers the bottom. Fit the menu in the space above it. */
+/* The phone keyboard covers the bottom. Fit the menu in the space above it.
+   The number pad leaves while that keyboard is up, so the field stays visible. */
 body.touch-input.keyboard-open:not(.is-centered) .terminal {
   height: var(--keyboard-viewport, 100dvh);
   transform: translateY(var(--keyboard-offset, 0px));
+}
+
+body.touch-input.keyboard-open .keypad {
+  display: none;
 }
 
 body.touch-input .composer {
@@ -2740,7 +2789,7 @@ body.touch-input.is-centered .keypad {
   width: min(28rem, calc(100vw - 1.25rem));
   margin: 0;
   transform: translateX(-50%);
-  padding: 8px 0 max(8px, env(safe-area-inset-bottom));
+  padding: 4px 0 max(4px, env(safe-area-inset-bottom));
 }
 
 /* A full-screen drawing keeps the answer above the keypad. Linear algebra too. */
@@ -2833,6 +2882,16 @@ body.touch-input.is-centered[data-play="pre-algebra"]:has(.live-canvas) .scroll 
   padding-top: 0;
 }
 
+/* The shape is the question. Keep the short label at the top so the figure
+   can use the open band above the keypad. */
+body.touch-input.is-centered[data-play="geometry"]:has(.live-canvas) .scroll,
+body.touch-input.is-centered[data-play="trigonometry"]:has(.live-canvas) .scroll {
+  top: max(0.55rem, env(safe-area-inset-top));
+  bottom: auto;
+  justify-content: flex-start;
+  padding-top: 0.15rem;
+}
+
 body.touch-input.is-centered[data-play="pre-algebra"]:has(.live-canvas) .composer {
   top: min(calc(48% + 7.35rem), calc(100% - var(--keypad-h, 0px) - 4.5rem));
   bottom: auto;
@@ -2846,8 +2905,12 @@ body.touch-input.is-centered .radical-preview.is-on {
 }
 
 @media (max-height: 520px) {
+  body.touch-input .pad-row {
+    grid-auto-rows: 30px;
+  }
+
   body.touch-input .pad-key {
-    min-height: 36px;
+    min-height: 0;
     font-size: 1rem;
   }
 

@@ -239,10 +239,17 @@ function appendMathLine(parent: HTMLElement, line: string): void {
   });
 }
 
-function showFrame(text: string, mode: "welcome" | "prompt" | "menu" = "prompt"): void {
+/** Same thin cloud as the main menu. Problems leave it off. */
+function markInkCloud(on: boolean): void {
+  if (on) scroll.dataset.cloud = "1";
+  else delete scroll.dataset.cloud;
+}
+
+function showFrame(text: string, mode: "welcome" | "prompt" | "menu" = "prompt", cloud = false): void {
   form.classList.remove("is-under-stack");
   clearProseLayout();
   scroll.dataset.mode = mode;
+  markInkCloud(cloud || mode === "menu");
   scroll.replaceChildren();
   const body = text.replace(/^\n+/, "");
   if (mode === "welcome") {
@@ -403,6 +410,7 @@ function showTexQuestion(problem: Problem): boolean {
   const lines = phone ?? tex.split("\n");
   clearProseLayout();
   scroll.dataset.mode = "prompt";
+  markInkCloud(false);
   scroll.replaceChildren();
   const block = document.createElement("div");
   block.className = "log";
@@ -424,6 +432,7 @@ function showTexQuestion(problem: Problem): boolean {
 function showArithmetic(stack: string): void {
   clearProseLayout();
   scroll.dataset.mode = "prompt";
+  markInkCloud(false);
   scroll.replaceChildren();
   const log = document.createElement("div");
   log.className = "log stack-problem";
@@ -474,6 +483,7 @@ function showProblem(problem: Problem, withHint = false): void {
         else {
           form.classList.remove("is-under-stack");
           scroll.dataset.mode = "prompt";
+          markInkCloud(false);
           scroll.replaceChildren();
         }
       }
@@ -805,6 +815,7 @@ function paintStreak(n: number, broke: boolean): void {
 function showPlain(text: string): void {
   form.classList.remove("is-under-stack");
   scroll.dataset.mode = "prompt";
+  markInkCloud(true);
   scroll.replaceChildren();
   setChoices([]);
   const pre = document.createElement("pre");
@@ -820,7 +831,12 @@ function askName(editing: boolean, note = ""): void {
   const prompt = editing
     ? `Name is ${current || "(none)"}. Type a new one, or Enter to keep it.`
     : "Name for the scoreboard? Enter to skip.";
-  showFrame(note ? `${note}\n\n${prompt}` : prompt);
+  showSetup(note ? `${note}\n\n${prompt}` : prompt);
+}
+
+/** White setup text before a problem: level, digits, name, and the same family. */
+function showSetup(text: string): void {
+  showFrame(text, "prompt", true);
 }
 
 function handleName(raw: string, editing: boolean): void {
@@ -1256,6 +1272,7 @@ function showWelcome(): void {
   renderVisual(stage, undefined);
   form.classList.remove("is-under-stack");
   scroll.dataset.mode = "welcome";
+  markInkCloud(false);
   scroll.replaceChildren();
   const banner = document.createElement("div");
   banner.className = "banner";
@@ -1331,7 +1348,7 @@ function askLevel(title: string, next: LevelNext, note = ""): void {
     "",
     orBForMenu("Enter 1, 2, or 3"),
   ].join("\n");
-  showFrame(note ? `${note}\n\n${body}` : body);
+  showSetup(note ? `${note}\n\n${body}` : body);
   setChoices([]);
 }
 
@@ -1341,7 +1358,7 @@ function askDigits(op: Exclude<Op, "div">): void {
   renderVisual(stage, undefined);
   const title = op === "add" ? "Addition" : op === "sub" ? "Subtraction" : "Multiplication";
   const max = op === "mul" ? MUL_DIGIT_MAX : ADD_DIGIT_MAX;
-  showFrame(
+  showSetup(
     `${title}\n\nHow many digits? ${orBForMenu(`Enter 1 to ${max}`)}`,
   );
   setChoices([]);
@@ -1351,7 +1368,7 @@ function askDividend(): void {
   phase = { type: "ask-dividend" };
   setPresentation(null);
   renderVisual(stage, undefined);
-  showFrame(
+  showSetup(
     `Division\n\n${orBForMenu(`Digits in the dividend: 2 to ${DIVIDEND_MAX}`)}`,
   );
   setChoices([]);
@@ -1359,7 +1376,7 @@ function askDividend(): void {
 
 function askDivisor(dividendDigits: number): void {
   phase = { type: "ask-divisor", dividendDigits };
-  showFrame(orBForMenu(`Digits in the divisor: 1 to ${dividendDigits}`));
+  showSetup(orBForMenu(`Digits in the divisor: 1 to ${dividendDigits}`));
   setChoices([]);
 }
 
@@ -1588,13 +1605,13 @@ function handleMenu(raw: string): void {
     const tierLine = secretsRevealed()
       ? `\nYou reached tier ${highestUnlocked(progress).level}: ${highestUnlocked(progress).title}.`
       : "";
-    showFrame(`Thanks for playing MathBlitz.${tierLine}\n\nPress Enter to play again.`);
+    showSetup(`Thanks for playing MathBlitz.${tierLine}\n\nPress Enter to play again.`);
     setChoices([{ label: "play again", submit: "" }]);
     return;
   }
   if (lower === "reset") {
     phase = { type: "confirm-reset" };
-    showFrame(
+    showSetup(
       secretsRevealed()
         ? "Type RESET again to clear your score and unlocked tiers. Anything else cancels."
         : "Type RESET again to clear your score. Anything else cancels.",
@@ -1666,14 +1683,14 @@ function handleDigits(raw: string, op: Exclude<Op, "div">): void {
   const digits = readWholeNumber(raw);
   if (digits === null) {
     askDigits(op);
-    showFrame(orBForMenu("Enter a whole number of digits"));
+    showSetup(orBForMenu("Enter a whole number of digits"));
     return;
   }
   const options: ArithmeticOptions = { op, digits };
   const error = validateArithmeticOptions(options);
   if (error) {
     askDigits(op);
-    showFrame(error);
+    showSetup(error);
     return;
   }
   startPlay({ tierId: "arithmetic", arithmetic: options });
@@ -1684,7 +1701,7 @@ function handleDividend(raw: string): void {
   const digits = readWholeNumber(raw);
   if (digits === null || digits < 2 || digits > DIVIDEND_MAX) {
     askDividend();
-    showFrame(`Enter an integer from 2 to ${DIVIDEND_MAX}.`);
+    showSetup(`Enter an integer from 2 to ${DIVIDEND_MAX}.`);
     return;
   }
   askDivisor(digits);
@@ -1695,14 +1712,14 @@ function handleDivisor(raw: string, dividendDigits: number): void {
   const digits = readWholeNumber(raw);
   if (digits === null) {
     askDivisor(dividendDigits);
-    showFrame(orBForMenu("Enter a whole number of digits"));
+    showSetup(orBForMenu("Enter a whole number of digits"));
     return;
   }
   const options: ArithmeticOptions = { op: "div", dividendDigits, divisorDigits: digits };
   const error = validateArithmeticOptions(options);
   if (error) {
     askDivisor(dividendDigits);
-    showFrame(error);
+    showSetup(error);
     return;
   }
   startPlay({ tierId: "arithmetic", arithmetic: options });

@@ -113,7 +113,7 @@ function symbolKeys(input: KeysetInput): PadKey[] {
   return keys;
 }
 
-/** Digits, backspace, a large enter, and a small menu. Minus only when answers can be negative. */
+/** Digits, backspace, enter, and menu. Minus only when answers can be negative. */
 function integerPad(withMinus: boolean): PadKey[] {
   const keys: PadKey[] = [...digits(), backspace(), enter(), menuKey()];
   if (withMinus) keys.push(key("minus", "−", "-", "Minus"));
@@ -296,6 +296,172 @@ function placeCaret(target: HTMLInputElement, caret: number): void {
   }
 }
 
+/** Six equal tracks. A digit spans 2. Backspace and menu span 1 and share the column under 1. */
+export const NUMERIC_PAD_TEMPLATE = "repeat(6, minmax(0, 1fr))";
+
+export interface KeypadRowPlan {
+  cells: PadKey[];
+  template: string;
+  spans: number[];
+}
+
+interface PaintableRow {
+  className: string;
+  style: { gridTemplateColumns: string; gridAutoFlow: string };
+}
+
+interface PaintableButton {
+  style: { gridColumn: string };
+}
+
+function equalPlan(cells: PadKey[]): KeypadRowPlan | null {
+  if (cells.length === 0) return null;
+  return {
+    cells,
+    template: `repeat(${cells.length}, minmax(0, 1fr))`,
+    spans: cells.map(() => 1),
+  };
+}
+
+function spanPlan(cells: PadKey[], spans: number[]): KeypadRowPlan | null {
+  if (cells.length === 0) return null;
+  return { cells, template: NUMERIC_PAD_TEMPLATE, spans };
+}
+
+/**
+ * Touch-pad rows. A digit pad always ends with four rows:
+ * 7 8 9, 4 5 6, 1 2 3, then backspace, menu, 0, enter.
+ * Symbol, operator, and letter rows sit above that block.
+ */
+function keypadRows(keys: readonly PadKey[]): KeypadRowPlan[] {
+  const byId = new Map(keys.map((pad) => [pad.id, pad]));
+  const take = (...ids: string[]): PadKey[] => ids.flatMap((id) => {
+    const pad = byId.get(id);
+    if (!pad) return [];
+    byId.delete(id);
+    return [pad];
+  });
+  const plans: KeypadRowPlan[] = [];
+  const push = (plan: KeypadRowPlan | null): void => {
+    if (plan) plans.push(plan);
+  };
+
+  push(equalPlan(take("sqrt", "pi", "lparen", "rparen")));
+  const choices = keys.filter((pad) => pad.id.startsWith("choice:") && byId.has(pad.id));
+  for (const pad of choices) byId.delete(pad.id);
+  push(equalPlan(choices));
+
+  if (byId.has("7")) {
+    push(equalPlan(take("minus", "dot", "slash", "comma")));
+    push(equalPlan(take("y", "n", "q", "reset", "keyboard", "b")));
+    const numericIds = new Set(["7", "8", "9", "4", "5", "6", "1", "2", "3", "0", "backspace", "menu", "enter"]);
+    const extra = keys.filter((pad) => byId.has(pad.id) && !numericIds.has(pad.id));
+    for (const pad of extra) byId.delete(pad.id);
+    push(equalPlan(extra));
+
+    const digitRow = (...ids: string[]): void => {
+      const cells = take(...ids);
+      push(spanPlan(cells, cells.map(() => 2)));
+    };
+    digitRow("7", "8", "9");
+    digitRow("4", "5", "6");
+    digitRow("1", "2", "3");
+
+    const backspaceKey = take("backspace")[0];
+    const menu = take("menu")[0];
+    const zero = take("0")[0];
+    const enterKey = take("enter")[0];
+    const bottom: PadKey[] = [];
+    const spans: number[] = [];
+    if (backspaceKey && menu) {
+      bottom.push(backspaceKey, menu);
+      spans.push(1, 1);
+    } else if (backspaceKey) {
+      bottom.push(backspaceKey);
+      spans.push(2);
+    } else if (menu) {
+      bottom.push(menu);
+      spans.push(2);
+    }
+    if (zero) {
+      bottom.push(zero);
+      spans.push(2);
+    }
+    if (enterKey) {
+      bottom.push(enterKey);
+      spans.push(2);
+    }
+    push(spanPlan(bottom, spans));
+  } else {
+    push(equalPlan(take("y", "n", "q", "reset", "keyboard")));
+    push(equalPlan(take("b", "backspace", "menu", "enter")));
+    const rest = keys.filter((pad) => byId.has(pad.id));
+    for (const pad of rest) byId.delete(pad.id);
+    push(equalPlan(rest));
+  }
+  return plans;
+}
+
+export interface KeypadCellPlan {
+  key: PadKey;
+  span: number;
+}
+
+export interface KeypadGridPlan {
+  template: string;
+  /** Digit rows share one 6-column grid so their tracks cannot drift apart. */
+  shared: boolean;
+  cells: KeypadCellPlan[];
+}
+
+/** Merge the four digit rows onto one grid. Other rows stay separate and above it. */
+export function keypadLayout(keys: readonly PadKey[]): KeypadGridPlan[] {
+  const plans = keypadRows(keys);
+  const grids: KeypadGridPlan[] = [];
+  let index = 0;
+  while (index < plans.length) {
+    const plan = plans[index];
+    if (!plan || plan.template !== NUMERIC_PAD_TEMPLATE) {
+      if (plan) {
+        grids.push({
+          template: plan.template,
+          shared: false,
+          cells: plan.cells.map((key, cell) => ({ key, span: plan.spans[cell] ?? 1 })),
+        });
+      }
+      index += 1;
+      continue;
+    }
+    const cells: KeypadCellPlan[] = [];
+    while (index < plans.length && plans[index]?.template === NUMERIC_PAD_TEMPLATE) {
+      const row = plans[index];
+      if (!row) break;
+      row.cells.forEach((key, cell) => {
+        cells.push({ key, span: row.spans[cell] ?? 1 });
+      });
+      index += 1;
+    }
+    grids.push({ template: NUMERIC_PAD_TEMPLATE, shared: true, cells });
+  }
+  return grids;
+}
+
+/** Write one grid and the span of every button in it. The dock renderer calls only this. */
+export function paintKeypadGrid(
+  row: PaintableRow,
+  buttons: readonly PaintableButton[],
+  plan: KeypadGridPlan,
+): void {
+  row.className = plan.shared ? "pad-row pad-grid" : "pad-row";
+  row.style.gridTemplateColumns = plan.template;
+  row.style.gridAutoFlow = "row";
+  const stamp = plan.shared || plan.cells.some((cell) => cell.span !== 1);
+  if (!stamp) return;
+  buttons.forEach((button, index) => {
+    button.style.gridColumn = `span ${plan.cells[index]?.span ?? 1}`;
+  });
+}
+
 /**
  * Build the dock and keep it in touch mode only.
  * Returns refresh(), which rebuilds keys after a phase change.
@@ -321,7 +487,8 @@ export function mountKeypad(mount: KeypadMount): { refresh: () => void } {
 
   const publishHeight = (): void => {
     // A side column is not a bottom dock. --keypad-h is only the space under the playfield.
-    const height = root.hidden || sideDock() ? 0 : root.getBoundingClientRect().height;
+    // The phone keyboard replaces the pad, so that reserved strip goes away with it.
+    const height = root.hidden || sideDock() || systemKeyboard ? 0 : root.getBoundingClientRect().height;
     document.documentElement.style.setProperty("--keypad-h", `${Math.ceil(height)}px`);
   };
 
@@ -331,6 +498,7 @@ export function mountKeypad(mount: KeypadMount): { refresh: () => void } {
       style.setProperty("--keyboard-viewport", "100dvh");
       style.setProperty("--keyboard-offset", "0px");
       document.body.classList.remove("keyboard-open");
+      publishHeight();
       return;
     }
     const viewport = window.visualViewport;
@@ -339,6 +507,7 @@ export function mountKeypad(mount: KeypadMount): { refresh: () => void } {
     style.setProperty("--keyboard-viewport", `${Math.round(height)}px`);
     style.setProperty("--keyboard-offset", `${Math.round(offset)}px`);
     document.body.classList.add("keyboard-open");
+    publishHeight();
   };
 
   const closeSystemKeyboard = (): void => {
@@ -419,52 +588,15 @@ export function mountKeypad(mount: KeypadMount): { refresh: () => void } {
     return button;
   };
 
-  const addRow = (keys: PadKey[], weights?: number[]): void => {
-    if (keys.length === 0) return;
-    const row = document.createElement("div");
-    row.className = "pad-row";
-    row.style.gridTemplateColumns = weights && weights.length === keys.length
-      ? weights.map((weight) => `${weight}fr`).join(" ")
-      : `repeat(${keys.length}, minmax(0, 1fr))`;
-    for (const pad of keys) row.append(makeButton(pad));
-    root.append(row);
-  };
-
-  const addActionRow = (keys: PadKey[]): void => {
-    const weights = keys.map((pad) => {
-      if (pad.id === "enter") return 2.6;
-      if (pad.id === "menu" || pad.id === "b") return 0.72;
-      return 1;
-    });
-    addRow(keys, weights);
-  };
-
   const render = (): void => {
     root.replaceChildren();
     if (!touchInput) return;
-    const keys = keyset(mount.getQuery());
-    const byId = new Map(keys.map((pad) => [pad.id, pad]));
-    const take = (...ids: string[]): PadKey[] => ids.flatMap((id) => {
-      const pad = byId.get(id);
-      if (!pad) return [];
-      byId.delete(id);
-      return [pad];
-    });
-    addRow(take("sqrt", "pi", "lparen", "rparen"));
-    addRow(keys.filter((pad) => pad.id.startsWith("choice:")));
-    for (const pad of keys) {
-      if (pad.id.startsWith("choice:")) byId.delete(pad.id);
-    }
-    if (byId.has("7")) {
-      addRow(take("7", "8", "9", "0"));
-      addRow(take("4", "5", "6", "minus"));
-      addRow(take("1", "2", "3", "slash"));
-      const bottom = [...take("backspace", "dot", "comma"), ...take("menu", "b"), ...take("enter")];
-      addActionRow(bottom);
-      addRow(take("y", "n", "q", "reset", "keyboard"));
-    } else {
-      addRow(take("y", "n", "q", "reset", "keyboard"));
-      addActionRow(take("b", "backspace", "menu", "enter"));
+    for (const plan of keypadLayout(keyset(mount.getQuery()))) {
+      const row = document.createElement("div");
+      const buttons = plan.cells.map((cell) => makeButton(cell.key));
+      paintKeypadGrid(row, buttons, plan);
+      for (const button of buttons) row.append(button);
+      root.append(row);
     }
     publishHeight();
   };
