@@ -1,3 +1,5 @@
 node_modules/
 .vitest-cache/
-docs/
+docs/streak_counter.txt
+web/public/audio/evolutions/cc/*.m4a
+web/public/audio/evolutions/cc/*.mp3
