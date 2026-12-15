@@ -146,7 +146,7 @@ function jacobianEntry(rng: Rng): Problem {
     answer: rows[row - 1]?.[col - 1] ?? 0,
     formatHint: HINT_INT,
     given: [a, b, c, x, y, row, col],
-    tex: `\\mathbf{f}(x, y) = ${f}\n\\left(J\\mathbf{f}(${x}, ${y})\\right)_{${row}${col}} = ?`,
+    tex: `\\mathbf{f}(x, y) = ${f}\n\\left(J_{\\mathbf{f}}(${x}, ${y})\\right)_{${row}${col}} = ?`,
   });
 }
 
@@ -159,7 +159,7 @@ function jacobianFull(rng: Rng): Problem {
     formatHint: gridHint(3, 2),
     matrix: rows,
     given: [a, b, c, x, y],
-    tex: `\\mathbf{f}(x, y) = ${f}\nJ\\mathbf{f}(${x}, ${y}) = ?`,
+    tex: `\\mathbf{f}(x, y) = ${f}\nJ_{\\mathbf{f}}(${x}, ${y}) = ?`,
   });
 }
 
