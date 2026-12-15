@@ -30,15 +30,82 @@ function formulaOf(row: HTMLElement): HTMLElement | null {
 }
 
 /**
- * Width of the painted formula. KaTeX splits one line into several `.katex-base`
+ * Width of the painted formula. KaTeX splits one line into several `.base`
  * chunks, and `.katex-html` is a block, so its scrollWidth can stay at the column
- * while the chunks still stick out the side.
+ * while the chunks still stick out the side. After a wrap, the base box is the
+ * column and only a child can stick out, so measure those children.
  */
 function inkWidth(formula: HTMLElement): number {
-  const bases = [...formula.querySelectorAll<HTMLElement>(".katex-base")];
-  let sum = 0;
-  for (const base of bases) sum += base.getBoundingClientRect().width;
-  return Math.max(formula.scrollWidth, Math.ceil(sum));
+  const bases = [...formula.querySelectorAll<HTMLElement>(".base")];
+  const pieces = bases.length > 0
+    ? bases.flatMap((base) => {
+        const kids = [...base.querySelectorAll<HTMLElement>(":scope > *")];
+        return kids.length > 0 ? kids : [base];
+      })
+    : [];
+  let left = Number.POSITIVE_INFINITY;
+  let right = Number.NEGATIVE_INFINITY;
+  for (const piece of pieces) {
+    const box = piece.getBoundingClientRect();
+    if (box.width <= 0) continue;
+    left = Math.min(left, box.left);
+    right = Math.max(right, box.right);
+  }
+  const span = Number.isFinite(left) && Number.isFinite(right) ? Math.ceil(right - left) : 0;
+  return Math.max(formula.scrollWidth, span);
+}
+
+/** Scale that puts `needed` pixels of ink into `available` pixels. 1 means it already fits. */
+export function fitScale(needed: number, available: number): number {
+  if (!(available > 8) || needed <= available + 1) return 1;
+  return (available - 2) / needed;
+}
+
+function columnWidth(row: HTMLElement): number {
+  const screen = Math.max(8, document.documentElement.clientWidth - 20);
+  const box = row.clientWidth;
+  if (box < 8) return screen;
+  return Math.min(box, screen);
+}
+
+function katexNode(formula: HTMLElement): HTMLElement | null {
+  const node = formula.closest(".katex");
+  return node instanceof HTMLElement ? node : null;
+}
+
+function resetFit(row: HTMLElement, formula: HTMLElement): void {
+  row.classList.remove("is-wrap");
+  const node = katexNode(formula);
+  const display = formula.closest(".katex-display");
+  if (display instanceof HTMLElement) {
+    display.style.textAlign = "";
+    display.style.overflow = "";
+  }
+  if (!node) return;
+  node.style.transform = "";
+  node.style.transformOrigin = "";
+  node.style.display = "";
+  node.style.width = "";
+  node.style.maxWidth = "";
+}
+
+/** Last resort when a formula is still wider than the screen at the type floor. */
+function paintFit(formula: HTMLElement, available: number): void {
+  const node = katexNode(formula);
+  if (!node) return;
+  const needed = inkWidth(formula);
+  const scale = fitScale(needed, available);
+  if (scale === 1) return;
+  const display = formula.closest(".katex-display");
+  if (display instanceof HTMLElement) {
+    display.style.textAlign = "left";
+    display.style.overflow = "visible";
+  }
+  node.style.display = "inline-block";
+  node.style.width = `${needed}px`;
+  node.style.maxWidth = "none";
+  node.style.transformOrigin = "top left";
+  node.style.transform = `scale(${scale})`;
 }
 
 /** Phone type stays readable. Desktop may still step down to fit a long line. */
@@ -73,7 +140,8 @@ export function questionScale(
 function shrinkToWidth(row: HTMLElement): void {
   const formula = formulaOf(row);
   if (!formula) return;
-  const available = row.clientWidth;
+  resetFit(row, formula);
+  const available = columnWidth(row);
   if (available < 8) return;
   let size = parseFloat(getComputedStyle(row).fontSize);
   if (!Number.isFinite(size) || size <= 0) return;
@@ -86,11 +154,18 @@ function shrinkToWidth(row: HTMLElement): void {
     size = scaled < size - 0.25 ? scaled : size * 0.92;
     if (size < floor) {
       row.style.fontSize = `${floor}px`;
-      return;
+      break;
     }
     row.style.fontSize = `${size}px`;
     void row.offsetWidth;
   }
+  void row.offsetWidth;
+  if (inkWidth(formula) <= available + 1) return;
+  // Wrap at the readable floor before scaling. Every topic uses this path.
+  row.classList.add("is-wrap");
+  void row.offsetWidth;
+  if (inkWidth(formula) <= available + 1) return;
+  paintFit(formula, available);
 }
 
 function fitMath(host: HTMLElement): void {
