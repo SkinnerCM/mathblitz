@@ -3120,7 +3120,7 @@ export function mountTierScene(host: HTMLElement, spec: VisualSpec, tier: string
     return true;
   }
   if (spec.kind === "surface") {
-    live(host, "live-canvas", (ctx, width, height, time) => drawSurface(ctx, width, height, time, spec));
+    live(host, "live-canvas scene-surface", (ctx, width, height, time) => drawSurface(ctx, width, height, time, spec));
     return true;
   }
   if (spec.kind === "levels") {
