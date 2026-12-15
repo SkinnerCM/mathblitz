@@ -81,6 +81,16 @@ describe("upper-tier tex", () => {
     expect(cleanTex("\\frac{1}{n^{1}}")).toBe("\\frac{1}{n}");
     expect(cleanTex("\\sum_{n=1}^{\\infty} \\frac{1}{n^{2}}")).toBe("\\sum_{n=1}^{\\infty} \\frac{1}{n^{2}}");
     expect(cleanTex("\\int_{0}^{2} x^{10} \\, dx")).toBe("\\int_{0}^{2} x^{10} \\, dx");
+    expect(cleanTex("\\int_{0}^{1} \\int_{0}^{4} \\int_{0}^{2} 2z \\, dz \\, dy \\, dx")).toBe(
+      "\\int_{0}^{1} \\int_{0}^{4} \\int_{0}^{2} 2z \\, dz \\, dy \\, dx",
+    );
+    expect(cleanTex("x_{i}^{1}")).toBe("x_{i}");
+    for (let seed = 1; seed <= 300; seed += 1) {
+      const tex = makeProblem("multivariable", mulberry32(seed)).tex ?? "";
+      for (const match of tex.matchAll(/\\int_\{([^{}]*)\}(\^\{([^{}]*)\})?/g)) {
+        expect(match[3], `seed ${seed} ${tex}`).toBeTruthy();
+      }
+    }
     expect(cleanTex("10x + 1y")).toBe("10x + y");
     expect(cleanTex("-1x")).toBe("-x");
     expect(cleanTex("e^{1x}")).toBe("e^{x}");
@@ -98,8 +108,8 @@ describe("upper-tier tex", () => {
 
   it("finds no TeX artifacts across every generator", () => {
     const artifacts = [
-      /\^\{1\}/,
-      /\^1(?!\d)/,
+      /(?<!\\(?:iiiint|iiint|iint|oint|int|sum|prod|coprod|lim)_\{[^{}]*\})\^\{1\}/,
+      /(?<!\\(?:iiiint|iiint|iint|oint|int|sum|prod|coprod|lim)_\{[^{}]*\}|\\(?:iiiint|iiint|iint|oint|int|sum|prod|coprod|lim)_\d)\^1(?!\d)/,
       /(?<![\d.\\])1[a-zA-Z]/,
       /\+[ \t]*-/,
       /(?<!-)-[ \t]*-(?!-)/,
