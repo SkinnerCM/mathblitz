@@ -1,7 +1,7 @@
 import type { Rng } from "../rng";
 import type { Problem } from "../types";
 import { HINT_FRAC, HINT_INT, HINT_INTS, bmatrix, buildProblem, columnTex, nonzero } from "./format";
-import { bandFor, flat, rowsText, yesNo } from "./support";
+import { bandFor, flat, rowsText, yesNo, type Band } from "./support";
 
 function entry(rng: Rng, lo = -5, hi = 5): number {
   return rng.int(lo, hi);
@@ -664,6 +664,296 @@ function eigenVector(rng: Rng): Problem {
   });
 }
 
+const ROTATIONS: number[][][] = [
+  [[1, 0], [0, 1]],
+  [[0, -1], [1, 0]],
+  [[-1, 0], [0, -1]],
+  [[0, 1], [-1, 0]],
+];
+
+const REFLECTIONS: number[][][] = [
+  [[1, 0], [0, -1]],
+  [[-1, 0], [0, 1]],
+  [[0, 1], [1, 0]],
+  [[0, -1], [-1, 0]],
+];
+
+const NOT_ORTHOGONAL: number[][][] = [
+  [[2, 0], [0, 1]],
+  [[1, 1], [0, 1]],
+  [[1, -1], [1, 1]],
+  [[2, 0], [0, 2]],
+];
+
+const NOT_PROJECTION: number[][][] = [
+  [[2, 0], [0, 0]],
+  [[0, 0], [0, 2]],
+  [[0, 1], [0, 0]],
+  [[1, 1], [0, 1]],
+];
+
+function matrixProblem(
+  prompt: string,
+  rows: number[][],
+  answer: number | number[],
+  formatHint: string,
+  tex: string,
+  extra?: { choice?: ReturnType<typeof yesNo>; upTo?: Problem["upTo"]; given?: number[]; vector?: number[] },
+): Problem {
+  return buildProblem({
+    tierId: "linear-algebra",
+    prompt,
+    answer,
+    tolerance: 0,
+    formatHint,
+    given: extra?.given ?? [...flat(rows), ...(extra?.vector ?? [])],
+    tex,
+    choice: extra?.choice,
+    upTo: extra?.upTo,
+    visual: { kind: "matrix", matrix: rows, caption: "2×2 matrix" },
+  });
+}
+
+/** Nonnegative square roots of the eigenvalues of A transpose A, smaller first. The drawn matrices make those roots integers. */
+function singularValues(rng: Rng, band: Band): Problem {
+  if (band === "early") {
+    const p = rng.int(1, 6);
+    const q = rng.int(1, 6);
+    const rows = [
+      [p, 0],
+      [0, q],
+    ];
+    const values = [p, q].sort((left, right) => left - right);
+    return matrixProblem(
+      `Singular values. A is diagonal, with rows ${rowsText(rows)}. Enter its singular values, smaller first?`,
+      rows,
+      values,
+      HINT_INTS,
+      `A = ${bmatrix(rows)}\n\\text{singular values, smaller first} = ?`,
+    );
+  }
+  if (band === "mid") {
+    const p = nonzero(rng, -6, 6);
+    const q = nonzero(rng, -6, 6);
+    const rows = rng.next() < 0.5
+      ? [
+          [p, 0],
+          [0, q],
+        ]
+      : [
+          [0, p],
+          [q, 0],
+        ];
+    const values = [Math.abs(p), Math.abs(q)].sort((left, right) => left - right);
+    return matrixProblem(
+      `Singular values. A has rows ${rowsText(rows)}. Enter its singular values, smaller first? They are the square roots of the eigenvalues of A transpose A.`,
+      rows,
+      values,
+      HINT_INTS,
+      `A = ${bmatrix(rows)}\n\\text{singular values, smaller first} = ?`,
+    );
+  }
+  const rank = rng.int(0, 2);
+  let left = 0;
+  let right = 0;
+  if (rank === 1) {
+    if (rng.next() < 0.5) left = rng.int(1, 5);
+    else right = rng.int(1, 5);
+  } else if (rank === 2) {
+    left = rng.int(1, 5);
+    right = rng.int(1, 5);
+  }
+  const rows = [
+    [left, 0],
+    [0, right],
+  ];
+  const values = [left, right].sort((first, second) => first - second);
+  if (rng.next() < 0.5) {
+    return matrixProblem(
+      `Singular values. The rank is the number of nonzero singular values. What is the rank of the matrix with rows ${rowsText(rows)}?`,
+      rows,
+      rank,
+      HINT_INT,
+      `A = ${bmatrix(rows)}\n\\text{rank} = ?`,
+    );
+  }
+  return matrixProblem(
+    `Singular values. A has rows ${rowsText(rows)}. Enter its singular values, smaller first?`,
+    rows,
+    values,
+    HINT_INTS,
+    `A = ${bmatrix(rows)}\n\\text{singular values, smaller first} = ?`,
+  );
+}
+
+function singularVector(rng: Rng, band: Band): Problem {
+  if (band === "early") {
+    let left = rng.int(1, 5);
+    let right = rng.int(1, 5);
+    if (left === right) right = left === 5 ? 1 : left + 1;
+    const rows = [
+      [left, 0],
+      [0, right],
+    ];
+    const larger = Math.max(left, right);
+    const vector = left > right ? [1, 0] : [0, 1];
+    return matrixProblem(
+      `Singular vector. M = A transpose A has rows ${rowsText(rows)}. Give a nonzero eigenvector for the larger eigenvalue ${larger}. Enter x, y.`,
+      rows,
+      vector,
+      HINT_INTS,
+      `M = A^{T}A = ${bmatrix(rows)}\n\\text{nonzero eigenvector for } ${larger}\n(x, y) = ?`,
+      { upTo: "nonzero-scale", given: [...flat(rows), larger] },
+    );
+  }
+  if (band === "mid") {
+    const off = nonzero(rng, -3, 3);
+    const diag = Math.abs(off) + rng.int(0, 3);
+    const rows = [
+      [diag, off],
+      [off, diag],
+    ];
+    const lambda = diag + off;
+    return matrixProblem(
+      `Singular vector. M = A transpose A has rows ${rowsText(rows)}. Give a nonzero eigenvector for eigenvalue ${lambda}. Enter x, y.`,
+      rows,
+      [1, 1],
+      HINT_INTS,
+      `M = A^{T}A = ${bmatrix(rows)}\n\\text{nonzero eigenvector for } ${lambda}\n(x, y) = ?`,
+      { upTo: "nonzero-scale", given: [...flat(rows), lambda] },
+    );
+  }
+  const across = rng.int(1, 3);
+  const down = nonzero(rng, -3, 3);
+  const eig = across * across + down * down;
+  if (rng.next() < 0.5) {
+    const rows = [
+      [eig, 0],
+      [0, 0],
+    ];
+    return matrixProblem(
+      `Singular vector. M = A A transpose has rows ${rowsText(rows)}. Give a nonzero eigenvector for the nonzero eigenvalue ${eig}. Enter x, y.`,
+      rows,
+      [1, 0],
+      HINT_INTS,
+      `M = AA^{T} = ${bmatrix(rows)}\n\\text{nonzero eigenvector for } ${eig}\n(x, y) = ?`,
+      { upTo: "nonzero-scale", given: [...flat(rows), eig] },
+    );
+  }
+  const rows = [
+    [across * across, across * down],
+    [across * down, down * down],
+  ];
+  return matrixProblem(
+    `Singular vector. M = A transpose A has rows ${rowsText(rows)}. Give a nonzero eigenvector for the nonzero eigenvalue ${eig}. Enter x, y.`,
+    rows,
+    [across, down],
+    HINT_INTS,
+    `M = A^{T}A = ${bmatrix(rows)}\n\\text{nonzero eigenvector for } ${eig}\n(x, y) = ?`,
+    { upTo: "nonzero-scale", given: [...flat(rows), eig] },
+  );
+}
+
+function orthogonalMatrix(rng: Rng, band: Band): Problem {
+  const orthogonal = rng.next() < 0.5 ? rng.pick(ROTATIONS) : rng.pick(REFLECTIONS);
+  const askDet = band !== "early" && (band === "mid" || rng.next() < 0.5);
+  if (askDet) {
+    const det = det2(orthogonal);
+    return matrixProblem(
+      `Orthogonal. Q has rows ${rowsText(orthogonal)}. Q transpose Q is the identity. What is the determinant of Q?`,
+      orthogonal,
+      det,
+      HINT_INT,
+      `Q = ${bmatrix(orthogonal)}\n\\det Q = ?`,
+    );
+  }
+  const rows = rng.next() < 0.5 ? orthogonal.map((row) => row.slice()) : rng.pick(NOT_ORTHOGONAL).map((row) => row.slice());
+  const yes = isIdentity(mul2(transpose2(rows), rows));
+  return matrixProblem(
+    `Orthogonal. Q has rows ${rowsText(rows)}. Does Q transpose Q equal the identity?`,
+    rows,
+    [],
+    "Enter yes (y) or no (n).",
+    `Q = ${bmatrix(rows)}\n\\text{Is } Q^{T}Q = I? \\text{ yes (y) or no (n)}`,
+    { choice: yesNo(yes ? "yes" : "no") },
+  );
+}
+
+function transpose2(rows: number[][]): number[][] {
+  return [
+    [rows[0]?.[0] ?? 0, rows[1]?.[0] ?? 0],
+    [rows[0]?.[1] ?? 0, rows[1]?.[1] ?? 0],
+  ];
+}
+
+function isIdentity(rows: number[][]): boolean {
+  return rows.every((row, index) => row.every((value, column) => value === (index === column ? 1 : 0)));
+}
+
+function projectionMatrix(rng: Rng, band: Band): Problem {
+  if (band === "early") {
+    const yes = rng.next() < 0.5;
+    const rows = yes
+      ? rng.pick([
+          [[1, 0], [0, 0]],
+          [[0, 0], [0, 1]],
+        ])
+      : rng.pick(NOT_PROJECTION);
+    return matrixProblem(
+      `Projection. P has rows ${rowsText(rows)}. Does P squared equal P?`,
+      rows,
+      [],
+      "Enter yes (y) or no (n).",
+      `P = ${bmatrix(rows)}\n\\text{Is } P^{2} = P? \\text{ yes (y) or no (n)}`,
+      { choice: yesNo(yes ? "yes" : "no") },
+    );
+  }
+  if (band === "mid") {
+    const [x, y] = nonzeroPair(rng, -5, 5);
+    const kind = rng.int(0, 3);
+    const rows = [
+      [[1, 0], [0, 0]],
+      [[0, 0], [0, 1]],
+      [[1, 0], [1, 0]],
+      [[1, 1], [0, 0]],
+    ][kind] ?? [[1, 0], [0, 0]];
+    const product = mul2(rows, [[x], [y]]);
+    return matrixProblem(
+      `Projection. P has rows ${rowsText(rows)}. Apply P to the vector <${x}, ${y}>. Enter the two entries.`,
+      rows,
+      [product[0]?.[0] ?? 0, product[1]?.[0] ?? 0],
+      HINT_INTS,
+      `P = ${bmatrix(rows)},\\quad \\mathbf{v} = ${columnTex([x, y])}\nP\\mathbf{v} = ?`,
+      { vector: [x, y] },
+    );
+  }
+  const cases: { rows: number[][]; vector: number[] }[] = [
+    { rows: [[1, 0], [0, 0]], vector: [1, 0] },
+    { rows: [[0, 0], [0, 1]], vector: [0, 1] },
+    { rows: [[1, 0], [1, 0]], vector: [1, 1] },
+    { rows: [[0, 1], [0, 1]], vector: [1, 1] },
+    { rows: [[1, 1], [0, 0]], vector: [1, 0] },
+  ];
+  const picked = rng.pick(cases);
+  return matrixProblem(
+    `Projection. P has rows ${rowsText(picked.rows)}. P projects onto a line. Give a nonzero vector on that line. Enter x, y.`,
+    picked.rows,
+    picked.vector,
+    HINT_INTS,
+    `P = ${bmatrix(picked.rows)}\n\\text{nonzero vector on the line}\n(x, y) = ?`,
+    { upTo: "nonzero-scale" },
+  );
+}
+
+/** Singular values, singular vectors, orthogonal matrices, and projections share one expansion slot. */
+function factorTopic(rng: Rng, band: Band): Problem {
+  const topic = rng.int(0, 3);
+  if (topic === 0) return singularValues(rng, band);
+  if (topic === 1) return singularVector(rng, band);
+  if (topic === 2) return orthogonalMatrix(rng, band);
+  return projectionMatrix(rng, band);
+}
+
 const SHIPPED = [determinant, dot, matrixVector, addVectors];
 
 export function makeLinearAlgebra(rng: Rng, solved = 0): Problem {
@@ -677,9 +967,10 @@ function pickLinearAlgebra(rng: Rng, solved: number): { made: "shipped" | "expan
 }
 
 function pickExpansion(rng: Rng, band: ReturnType<typeof bandFor>): Problem {
-  if (band === "early") return rng.pick([productEntry, triangularDet, invertibleChoice, unitInverse, triangularEigen])(rng);
+  const extra = (draw: Rng) => factorTopic(draw, band);
+  if (band === "early") return rng.pick([productEntry, triangularDet, invertibleChoice, unitInverse, triangularEigen, extra])(rng);
   if (band === "mid") {
-    return rng.pick([productFull2, cofactorDet, halfInverse, adjugate, rref2, rrefInconsistent, nullLine, charPoly, eigenPair])(rng);
+    return rng.pick([productFull2, cofactorDet, halfInverse, adjugate, rref2, rrefInconsistent, nullLine, charPoly, eigenPair, extra])(rng);
   }
-  return rng.pick([productFull3, productShape, singularK, rref3, nullLineR3, nullPlane, eigenVector])(rng);
+  return rng.pick([productFull3, productShape, singularK, rref3, nullLineR3, nullPlane, eigenVector, extra])(rng);
 }

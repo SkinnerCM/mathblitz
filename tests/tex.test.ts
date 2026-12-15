@@ -7,6 +7,8 @@ import { TIERS as PROGRESS } from "../web/src/state/progression";
 import type { TierId } from "../web/src/types";
 
 const TIERS: readonly TierId[] = [
+  "number-foundations",
+  "number-sets",
   "roots",
   "pre-algebra",
   "algebra-1",
@@ -26,10 +28,19 @@ const APPENDED_TIERS: readonly TierId[] = [
   "intermediate-linear-algebra",
   "convex-optimization",
   "statistics",
+  "stochastic-processes",
   "tensors",
+  "tensor-calculus",
   "matrix-calculus",
   "point-set-topology",
+  "general-topology",
+  "differential-topology",
   "abstract-algebra-groups",
+  "algebraic-geometry",
+  "quantum-mechanics",
+  "algebraic-topology",
+  "real-analysis",
+  "partial-differential-equations",
 ];
 
 describe("upper-tier tex", () => {

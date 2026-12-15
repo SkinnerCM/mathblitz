@@ -217,6 +217,8 @@ export function fastGapMs(next: PaceLoad): number {
   }
   const byTier: Record<Exclude<TierId, "arithmetic">, number> = {
     roots: 1050,
+    "number-foundations": 1600,
+    "number-sets": 1800,
     "pre-algebra": 2300,
     "algebra-1": 3400,
     "algebra-2": 4600,
@@ -232,16 +234,34 @@ export function fastGapMs(next: PaceLoad): number {
     "intermediate-linear-algebra": 12600,
     "convex-optimization": 13800,
     statistics: 15000,
+    "stochastic-processes": 15600,
     tensors: 16200,
+    "tensor-calculus": 16800,
     "matrix-calculus": 17400,
     "point-set-topology": 18600,
+    "general-topology": 19000,
+    "differential-topology": 19400,
     "abstract-algebra-groups": 19800,
+    "algebraic-geometry": 20200,
+    "quantum-mechanics": 20600,
+    "algebraic-topology": 20800,
+    "real-analysis": 20900,
+    "partial-differential-equations": 20950,
+    combinatorics: 21000,
+    "discrete-math": 22200,
+    "differential-geometry": 23400,
+    "complex-analysis": 24600,
   };
   return byTier[next.tierId];
 }
 
 function laterTopic(next: PaceLoad): boolean {
-  return next.tierId !== "arithmetic" && next.tierId !== "roots";
+  return (
+    next.tierId !== "arithmetic" &&
+    next.tierId !== "roots" &&
+    next.tierId !== "number-foundations" &&
+    next.tierId !== "number-sets"
+  );
 }
 
 /**

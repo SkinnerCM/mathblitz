@@ -270,3 +270,25 @@ Distributions in this subject are the sampling distributions used to build an in
 ## Later visuals
 
 Optional: `plot` with the existing bell curve for a z interval, `bars` for a small sample whose mean is being updated. Do not draw a table the player would have to look up. The critical value is text in the prompt.
+
+## Correlation and regression
+
+These six prompts are on the live Statistics playlist, mixed in as one extra draw beside the interval and test problems. The live tier is level 23. Bands still follow that playlist’s solved count: under 8, 8–19, and 20 or more. No new tier and no CLI menu item. Answers are an integer, a fraction, or a listed label.
+
+Strength uses one stated rule, printed on every label question: an absolute value of 1 is strong, at least 1/2 and below 1 is moderate, above 0 and below 1/2 is weak, and 0 is none.
+
+1. **Correlation.** Prompt starts with “Correlation.” Early points have r equal to −1, 0, or 1. Middle points have r equal to 2/5, 3/5, or −3/5. Late either gives the three deviation sums, or gives r and asks for the strength label.
+2. **Scatter.** Prompt starts with “Scatter.” Early and middle ask for the direction: positive (p), negative (n), or none (o). Late describes the pattern in words and asks for the strength label. A line means strong, a clear but imperfect pattern means moderate, a loose cloud means weak, and no linear pattern means none.
+3. **Regression.** Prompt starts with “Regression.” Early points lie on y = 2x + 1 or y = −2x + 5, and the question asks for the slope or the intercept. Middle points lie on y = (3/5)x + 4, and the question asks for one of those. Late asks for the slope and then the intercept.
+4. **Prediction.** Prompt starts with “Prediction.” The line is given. Early uses y = 2x + 1. Middle uses y = (1/2)x + 3 with an even x. Late uses y = (3/5)x + 4 with x a multiple of 5. The predicted y is an integer.
+5. **Residual.** Prompt starts with “Residual.” Same lines. The residual is observed y minus the y on the line, an integer from −3 to 3.
+6. **R squared.** Prompt starts with “R squared.” Early r is −1, 0, or 1, so r squared is 1 or 0. Middle r squared is 9/25 or 4/25. Late also asks what percent of the variance that fraction is.
+
+## Degrees of freedom
+
+These prompts are a second extra draw on the same Statistics playlist. The t-interval and chi-square interval problems still state a critical value and ask for an end of the interval. This draw asks for the degrees of freedom themselves, as an integer. No new tier and no CLI menu item.
+
+1. **Single-sample mean.** First band. Prompt starts with “Degrees of freedom.” One sample of size n is used for a mean. The answer is n − 1.
+2. **Single-sample variance.** Middle band. One sample is used for a variance. The answer is n − 1.
+3. **Chi-square variance interval.** Middle band. A chi-square interval for a variance uses one sample of size n. The answer is n − 1.
+4. **Two-sample t-test.** Last band. The samples have sizes n1 and n2. The answer is n1 + n2 − 2.

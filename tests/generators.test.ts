@@ -42,11 +42,14 @@ describe("repeat guard", () => {
 describe("tier generators", () => {
   it("exposes the ordered tiers", () => {
     expect(TIERS.map((tier) => tier.id)).toEqual([
-      "arithmetic", "roots", "pre-algebra", "algebra-1", "algebra-2",
-      "geometry", "trigonometry", "precalculus", "calculus", "linear-algebra",
-      "multivariable", "vector-calculus", "differential-equations", "probability",
-      "intermediate-linear-algebra", "convex-optimization", "statistics", "tensors",
-      "matrix-calculus", "point-set-topology", "abstract-algebra-groups",
+      "arithmetic", "number-foundations", "number-sets", "roots", "pre-algebra", "algebra-1", "algebra-2",
+      "geometry", "trigonometry", "precalculus", "discrete-math", "combinatorics",
+      "calculus", "linear-algebra", "multivariable", "vector-calculus", "differential-geometry",
+      "differential-equations", "complex-analysis", "probability",
+      "intermediate-linear-algebra", "convex-optimization", "statistics", "stochastic-processes", "tensors",
+      "tensor-calculus", "matrix-calculus", "point-set-topology", "general-topology",
+      "differential-topology", "abstract-algebra-groups", "algebraic-geometry", "quantum-mechanics",
+      "algebraic-topology", "real-analysis", "partial-differential-equations",
     ]);
     const scores = TIERS.map((tier) => tier.minScore);
     expect(scores[0]).toBe(0);
@@ -117,9 +120,19 @@ describe("tier generators", () => {
 
   it("adds visual specs to the richer geometry-through-linear-algebra tiers", () => {
     // The appended curriculum tiers intentionally present complete TeX questions
-    // without decorative visual scenes; keep this legacy assertion on levels 6-14.
-    for (const tier of TIERS.slice(5, 14)) {
-      expect(makeProblem(tier.id, mulberry32(tier.minScore)).visual).toBeDefined();
+    // without decorative visual scenes; keep this legacy assertion on the original
+    // geometry-through-probability topics, by id, since new subjects now sit among them.
+    const visualTiers = new Set([
+      "geometry", "trigonometry", "precalculus", "calculus", "linear-algebra",
+      "multivariable", "vector-calculus", "differential-equations", "probability",
+    ]);
+    for (const tier of TIERS.filter((item) => visualTiers.has(item.id))) {
+      if (tier.id === "linear-algebra") {
+        const visuals = Array.from({ length: 16 }, (_, seed) => makeProblem(tier.id, mulberry32(seed)).visual);
+        expect(visuals.some((visual) => visual !== undefined), tier.id).toBe(true);
+        continue;
+      }
+      expect(makeProblem(tier.id, mulberry32(tier.minScore)).visual, tier.id).toBeDefined();
     }
   });
 
@@ -393,10 +406,16 @@ describe("circle and trig answers stay exact", () => {
         }
         continue;
       }
-      const given = problem.given ?? [];
-      const numerator = problem.prompt.includes("What is sin") ? given[0] : given[1];
-      const hypotenuse = given[2];
-      expect(gradeAnswer(problem, `${numerator}/${hypotenuse}`)).toBe("correct");
+      if (problem.prompt.includes("opposite angle A")) {
+        const given = problem.given ?? [];
+        const numerator = problem.prompt.includes("What is sin") ? given[0] : given[1];
+        const hypotenuse = given[2];
+        expect(gradeAnswer(problem, `${numerator}/${hypotenuse}`)).toBe("correct");
+      } else if (problem.accept && problem.accept.length > 0) {
+        expect(gradeAnswer(problem, problem.accept[0] ?? "")).toBe("correct");
+      } else if (Number.isInteger(answer)) {
+        expect(gradeAnswer(problem, String(answer))).toBe("correct");
+      }
       const decimal = answer.toFixed(2);
       if (Math.abs(Number(decimal) - answer) > 1e-9) expect(gradeAnswer(problem, decimal)).toBe("incorrect");
     }

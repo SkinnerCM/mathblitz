@@ -1338,8 +1338,10 @@ function askLevel(title: string, next: LevelNext, note = ""): void {
   phase = { type: "ask-level", title, next };
   setPresentation(null);
   renderVisual(stage, undefined);
+  const summary = next.kind === "play" ? tierById(next.tierId).summary : "";
   const body = [
     title,
+    ...(summary ? [summary] : []),
     "",
     "What level do you want?",
     "1) Easy",

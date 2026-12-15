@@ -1,7 +1,7 @@
 import type { Rng } from "../rng";
 import type { ChoiceSpec, Problem } from "../types";
 import { HINT_FRAC, HINT_INT, buildProblem } from "./format";
-import { bandFor } from "./support";
+import { bandFor, type Band } from "./support";
 
 const TIER = "statistics" as const;
 const DECIDE = "\\text{(r) reject } H_0 \\qquad \\text{(f) fail to reject } H_0";
@@ -267,9 +267,336 @@ function sampleRound(rng: Rng): Problem {
   });
 }
 
+type Pair = readonly [number, number];
+
+const LINE_UP: readonly Pair[] = [[0, 1], [1, 3], [2, 5]];
+const LINE_DOWN: readonly Pair[] = [[0, 5], [1, 3], [2, 1]];
+const FLAT: readonly Pair[] = [[-1, 1], [0, -2], [1, 1]];
+const MODERATE: readonly Pair[] = [[-2, -2], [-1, 1], [0, 0], [1, -1], [2, 2]];
+const MODERATE_DOWN: readonly Pair[] = [[-2, 2], [-1, -1], [0, 0], [1, 1], [2, -2]];
+const WEAK: readonly Pair[] = [[-2, -2], [-1, 0], [0, 1], [1, 2], [2, -1]];
+const MODERATE_LINE: readonly Pair[] = [[-2, 2], [-1, 5], [0, 4], [1, 3], [2, 6]];
+
+const DIRECTION: ChoiceSpec = {
+  correct: "positive",
+  options: [
+    { token: "positive", label: "positive", letter: "p" },
+    { token: "negative", label: "negative", letter: "n" },
+    { token: "none", label: "none", letter: "o" },
+  ],
+};
+
+const STRENGTH_OPTIONS: ChoiceSpec["options"] = [
+  { token: "strong positive", label: "strong positive", letter: "1" },
+  { token: "moderate positive", label: "moderate positive", letter: "2" },
+  { token: "weak positive", label: "weak positive", letter: "3" },
+  { token: "none", label: "none", letter: "0" },
+  { token: "weak negative", label: "weak negative", letter: "4" },
+  { token: "moderate negative", label: "moderate negative", letter: "5" },
+  { token: "strong negative", label: "strong negative", letter: "6" },
+];
+
+const STRENGTH_HINT = "Enter the label, or its number: strong positive (1), moderate positive (2), weak positive (3), none (0), weak negative (4), moderate negative (5), strong negative (6).";
+const STRENGTH_RULE = "Use this rule: an absolute value of 1 is strong, at least 1/2 and below 1 is moderate, above 0 and below 1/2 is weak, and 0 is none.";
+
+function pointsText(points: readonly Pair[]): string {
+  const parts = points.map(([x, y]) => `(${x}, ${y})`);
+  if (parts.length <= 1) return parts[0] ?? "";
+  return `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}`;
+}
+
+function pointsTex(points: readonly Pair[]): string {
+  return points.map(([x, y]) => `(${x}, ${y})`).join(", ");
+}
+
+function flatPoints(points: readonly Pair[]): number[] {
+  return points.flatMap(([x, y]) => [x, y]);
+}
+
+function fractionText(numerator: number, denominator: number): string {
+  if (denominator === 1) return String(numerator);
+  if (numerator < 0) return `-${fractionText(-numerator, denominator)}`;
+  return `${numerator}/${denominator}`;
+}
+
+function strengthLabel(numerator: number, denominator: number): string {
+  if (numerator === 0) return "none";
+  const size = Math.abs(numerator) / denominator;
+  const magnitude = size === 1 ? "strong" : size >= 0.5 ? "moderate" : "weak";
+  return `${magnitude} ${numerator > 0 ? "positive" : "negative"}`;
+}
+
+function correlation(rng: Rng, band: Band): Problem {
+  if (band === "early") {
+    const [points, value] = rng.pick([
+      [LINE_UP, 1],
+      [LINE_DOWN, -1],
+      [FLAT, 0],
+    ] as const);
+    return ask({
+      prompt: `Correlation. The points are ${pointsText(points)}. What is the correlation r?`,
+      answer: value,
+      formatHint: HINT_INT,
+      given: flatPoints(points),
+      tex: `${pointsTex(points)}\nr = ?`,
+    });
+  }
+  if (band === "mid") {
+    const [points, numerator, denominator] = rng.pick([
+      [MODERATE, 3, 5],
+      [MODERATE_DOWN, -3, 5],
+      [WEAK, 2, 5],
+    ] as const);
+    return ask({
+      prompt: `Correlation. The points are ${pointsText(points)}. What is the correlation r?`,
+      answer: numerator / denominator,
+      formatHint: HINT_FRAC,
+      given: flatPoints(points),
+      tex: `${pointsTex(points)}\nr = ?`,
+    });
+  }
+  if (rng.next() < 0.5) {
+    const [product, xx, yy, numerator, denominator] = rng.pick([
+      [6, 10, 10, 3, 5],
+      [4, 10, 10, 2, 5],
+      [-6, 10, 10, -3, 5],
+      [0, 10, 10, 0, 1],
+      [10, 10, 10, 1, 1],
+    ] as const);
+    return ask({
+      prompt: `Correlation. The sum of products of deviations from the means is ${product}. The sum of squared x deviations is ${xx}, and the sum of squared y deviations is ${yy}. What is r?`,
+      answer: numerator / denominator,
+      formatHint: HINT_FRAC,
+      given: [product, xx, yy],
+      tex: `\\sum (x-\\bar{x})(y-\\bar{y}) = ${product},\\quad \\sum (x-\\bar{x})^{2} = ${xx},\\quad \\sum (y-\\bar{y})^{2} = ${yy}\nr = ?`,
+    });
+  }
+  const [numerator, denominator] = rng.pick([
+    [1, 1],
+    [-1, 1],
+    [3, 5],
+    [-3, 5],
+    [2, 5],
+    [-2, 5],
+    [0, 1],
+  ] as const);
+  const label = strengthLabel(numerator, denominator);
+  return ask({
+    prompt: `Correlation. r = ${fractionText(numerator, denominator)}. ${STRENGTH_RULE} What is the strength and direction?`,
+    answer: [],
+    formatHint: STRENGTH_HINT,
+    choice: { correct: label, options: STRENGTH_OPTIONS },
+    given: [numerator, denominator],
+    tex: `r = ${numerator < 0 ? "-" : ""}\\tfrac{${Math.abs(numerator)}}{${denominator}}\n\\text{strength and direction?} `,
+  });
+}
+
+function scatter(rng: Rng, band: Band): Problem {
+  if (band !== "late") {
+    const [points, token] = rng.pick(
+      band === "early"
+        ? ([
+            [LINE_UP, "positive"],
+            [LINE_DOWN, "negative"],
+            [FLAT, "none"],
+          ] as const)
+        : ([
+            [MODERATE, "positive"],
+            [MODERATE_DOWN, "negative"],
+            [WEAK, "positive"],
+            [FLAT, "none"],
+          ] as const),
+    );
+    return ask({
+      prompt: `Scatter. The points are ${pointsText(points)}. Is the linear association positive, negative, or none?`,
+      answer: [],
+      formatHint: "Enter positive (p), negative (n), or none (o).",
+      choice: { ...DIRECTION, correct: token },
+      given: flatPoints(points),
+      tex: `${pointsTex(points)}\n\\text{direction? positive (p), negative (n), or none (o)}`,
+    });
+  }
+  const [sentence, label] = rng.pick([
+    ["The points lie on a straight line that rises as x increases.", "strong positive"],
+    ["The points lie on a straight line that falls as x increases.", "strong negative"],
+    ["The points follow a clear but not perfect rise as x increases.", "moderate positive"],
+    ["The points follow a clear but not perfect fall as x increases.", "moderate negative"],
+    ["The points form a loose cloud that rises as x increases.", "weak positive"],
+    ["The points form a loose cloud that falls as x increases.", "weak negative"],
+    ["The points show no linear pattern.", "none"],
+  ] as const);
+  return ask({
+    prompt: `Scatter. ${sentence} On a line means strong, clear but not perfect means moderate, loose means weak, and no linear pattern means none. What is the strength and direction?`,
+    answer: [],
+    formatHint: STRENGTH_HINT,
+    choice: { correct: label, options: STRENGTH_OPTIONS },
+    given: [],
+    tex: `\\text{${sentence}}\n\\text{strength and direction?}`,
+  });
+}
+
+function slopePlain(numerator: number, denominator: number): string {
+  if (denominator === 1) return String(numerator);
+  const sign = numerator < 0 ? "-" : "";
+  return `${sign}(${Math.abs(numerator)}/${denominator})`;
+}
+
+function slopeTex(numerator: number, denominator: number): string {
+  if (denominator === 1) return String(numerator);
+  return `\\tfrac{${numerator}}{${denominator}}`;
+}
+
+function regression(rng: Rng, band: Band): Problem {
+  const lines = band === "mid"
+    ? ([[MODERATE_LINE, 3, 5, 4]] as const)
+    : ([
+        [LINE_UP, 2, 1, 1],
+        [LINE_DOWN, -2, 1, 5],
+        [MODERATE_LINE, 3, 5, 4],
+      ] as const);
+  const [points, slopeNum, slopeDen, intercept] = band === "early"
+    ? rng.pick([[LINE_UP, 2, 1, 1], [LINE_DOWN, -2, 1, 5]] as const)
+    : rng.pick(lines);
+  if (band === "late") {
+    return ask({
+      prompt: `Regression. The points are ${pointsText(points)}. Enter the slope of the least-squares line, then the y-intercept.`,
+      answer: [slopeNum / slopeDen, intercept],
+      formatHint: HINT_FRAC,
+      given: flatPoints(points),
+      tex: `${pointsTex(points)}\n\\text{slope, then y-intercept} = ?`,
+    });
+  }
+  const askSlope = rng.next() < 0.5;
+  return ask({
+    prompt: askSlope
+      ? `Regression. The points are ${pointsText(points)}. What is the slope of the least-squares line?`
+      : `Regression. The points are ${pointsText(points)}. What is the y-intercept of the least-squares line?`,
+    answer: askSlope ? slopeNum / slopeDen : intercept,
+    formatHint: askSlope && slopeDen !== 1 ? HINT_FRAC : HINT_INT,
+    given: flatPoints(points),
+    tex: `${pointsTex(points)}\n\\text{${askSlope ? "slope" : "y-intercept"}} = ?`,
+  });
+}
+
+function prediction(rng: Rng, band: Band): Problem {
+  const [numerator, denominator, intercept, step] = band === "early"
+    ? [2, 1, 1, 1]
+    : band === "mid"
+      ? [1, 2, 3, 2]
+      : [3, 5, 4, 5];
+  const x = rng.int(0, 4) * step;
+  const predicted = (numerator * x) / denominator + intercept;
+  return ask({
+    prompt: `Prediction. The fitted line is y = ${slopePlain(numerator, denominator)}x + ${intercept}. What is the predicted y when x = ${x}?`,
+    answer: predicted,
+    formatHint: HINT_FRAC,
+    given: [numerator, denominator, intercept, x],
+    tex: `y = ${slopeTex(numerator, denominator)}x + ${intercept},\\quad x = ${x}\n\\hat{y} = ?`,
+  });
+}
+
+function residual(rng: Rng, band: Band): Problem {
+  const [numerator, denominator, intercept, step] = band === "early"
+    ? [2, 1, 1, 1]
+    : band === "mid"
+      ? [1, 2, 3, 2]
+      : [3, 5, 4, 5];
+  const x = rng.int(0, 4) * step;
+  const gap = rng.int(-3, 3);
+  const predicted = (numerator * x) / denominator + intercept;
+  const observed = predicted + gap;
+  return ask({
+    prompt: `Residual. The fitted line is y = ${slopePlain(numerator, denominator)}x + ${intercept}. One point is (${x}, ${observed}). What is the residual, observed y minus predicted y?`,
+    answer: gap,
+    formatHint: HINT_INT,
+    given: [numerator, denominator, intercept, x, observed],
+    tex: `y = ${slopeTex(numerator, denominator)}x + ${intercept},\\quad (${x}, ${observed})\n\\text{residual} = ?`,
+  });
+}
+
+function rSquared(rng: Rng, band: Band): Problem {
+  const [numerator, denominator] = band === "early"
+    ? rng.pick([[1, 1], [-1, 1], [0, 1]] as const)
+    : rng.pick([[3, 5], [-3, 5], [2, 5], [-2, 5]] as const);
+  const squareNum = numerator * numerator;
+  const squareDen = denominator * denominator;
+  if (band === "late" && rng.next() < 0.5) {
+    return ask({
+      prompt: `R squared. r squared is ${fractionText(squareNum, squareDen)}, the fraction of variance the line explains. How many percent of the variance is that?`,
+      answer: (squareNum * 100) / squareDen,
+      formatHint: HINT_INT,
+      given: [squareNum, squareDen],
+      tex: `r^{2} = ${fractionText(squareNum, squareDen)}\n\\text{percent of variance} = ?`,
+    });
+  }
+  return ask({
+    prompt: `R squared. r = ${fractionText(numerator, denominator)}. What is r squared, the fraction of variance the line explains?`,
+    answer: squareNum / squareDen,
+    formatHint: HINT_FRAC,
+    given: [numerator, denominator],
+    tex: `r = ${fractionText(numerator, denominator)}\nr^{2} = ?`,
+  });
+}
+
+/** Correlation, scatter, regression, prediction, residuals, and r squared share one draw. */
+function association(band: Band): (rng: Rng) => Problem {
+  return (rng) => {
+    const topic = rng.int(0, 5);
+    if (topic === 0) return correlation(rng, band);
+    if (topic === 1) return scatter(rng, band);
+    if (topic === 2) return regression(rng, band);
+    if (topic === 3) return prediction(rng, band);
+    if (topic === 4) return residual(rng, band);
+    return rSquared(rng, band);
+  };
+}
+
+/**
+ * Ask for degrees of freedom. Early is a single-sample mean.
+ * Middle is a single-sample variance or a chi-square variance interval.
+ * Late is a two-sample t-test.
+ */
+function degreesOfFreedom(rng: Rng, band: Band): Problem {
+  if (band === "late") {
+    const first = rng.int(3, 12);
+    const second = rng.int(3, 12);
+    return ask({
+      prompt: `Degrees of freedom. A two-sample t-test uses n1 = ${first} and n2 = ${second}. Degrees of freedom are n1 + n2 - 2. What is df?`,
+      answer: first + second - 2,
+      formatHint: HINT_INT,
+      given: [first, second],
+      tex: `n_{1} = ${first},\\quad n_{2} = ${second}\ndf = n_{1} + n_{2} - 2 = ?`,
+    });
+  }
+  const n = band === "early" ? rng.int(3, 12) : rng.int(4, 20);
+  if (band === "mid" && rng.next() < 0.5) {
+    return ask({
+      prompt: `Degrees of freedom. A chi-square interval for a variance uses one sample of n = ${n}. Degrees of freedom for that interval are n - 1. What is df?`,
+      answer: n - 1,
+      formatHint: HINT_INT,
+      given: [n],
+      tex: `n = ${n}\ndf = n - 1 = ?`,
+    });
+  }
+  const setting = band === "early" ? "mean" : "variance";
+  return ask({
+    prompt: `Degrees of freedom. One sample of n = ${n} is used for a ${setting}. Degrees of freedom for a single sample are n - 1. What is df?`,
+    answer: n - 1,
+    formatHint: HINT_INT,
+    given: [n],
+    tex: `n = ${n}\ndf = n - 1 = ?`,
+  });
+}
+
+function freedomTopic(band: Band): (rng: Rng) => Problem {
+  return (rng) => degreesOfFreedom(rng, band);
+}
+
 export function makeStatistics(rng: Rng, solved = 0): Problem {
   const band = bandFor(solved);
-  if (band === "early") return rng.pick([updatedMean, standardError, intervalTwo, sampleSquare, fStatistic])(rng);
-  if (band === "mid") return rng.pick([proportionError, interval196, tInterval, zStatistic, zDecision, typeOne])(rng);
-  return rng.pick([chiSquare, fDecision, zDecision, interval196, sampleRound, typeOne, proportionError])(rng);
+  const extra = association(band);
+  const freedom = freedomTopic(band);
+  if (band === "early") return rng.pick([updatedMean, standardError, intervalTwo, sampleSquare, fStatistic, extra, freedom])(rng);
+  if (band === "mid") return rng.pick([proportionError, interval196, tInterval, zStatistic, zDecision, typeOne, extra, freedom])(rng);
+  return rng.pick([chiSquare, fDecision, zDecision, interval196, sampleRound, typeOne, proportionError, extra, freedom])(rng);
 }

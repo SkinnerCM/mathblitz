@@ -47,6 +47,11 @@ class MainMenu:
             print(sp+"2) Subtraction ")
             print(sp+"3) Multiplication ")
             print(sp+"4) Division ")
+            print(sp+"5) Number Foundations ")
+            print(sp+"6) Discrete Math ")
+            print(sp+"7) Combinatorics ")
+            print(sp+"8) Differential Geometry ")
+            print(sp+"9) Complex Analysis ")
             print('\n')
 
 
@@ -60,15 +65,15 @@ class MainMenu:
                 
                 main_loop = False
 
-            elif op in ['1','2','3','4']:
+            elif op in ['1','2','3','4','5','6','7','8','9']:
 
-                operation = ['add', 'sub', 'mult', 'div'][int(op)-1]
+                operation = ['add', 'sub', 'mult', 'div', 'nfnd', 'disc', 'comb', 'dgeo', 'cplx'][int(op)-1]
                 
                 OpMenu = op_menu.OpMenu(game_instance,operation)
                 OpMenu.op_menu()
                 
             else:            
-                print('\n'+sp+"Please enter a digit 1-4 or 'Q' to quit! ")
+                print('\n'+sp+"Please enter a digit 1-9 or 'Q' to quit! ")
 
         return False
 

@@ -1,5 +1,7 @@
 export type TierId =
   | "arithmetic"
+  | "number-foundations"
+  | "number-sets"
   | "roots"
   | "pre-algebra"
   | "algebra-1"
@@ -16,10 +18,23 @@ export type TierId =
   | "intermediate-linear-algebra"
   | "convex-optimization"
   | "statistics"
+  | "stochastic-processes"
   | "tensors"
+  | "tensor-calculus"
   | "matrix-calculus"
   | "point-set-topology"
-  | "abstract-algebra-groups";
+  | "general-topology"
+  | "differential-topology"
+  | "abstract-algebra-groups"
+  | "algebraic-geometry"
+  | "quantum-mechanics"
+  | "algebraic-topology"
+  | "real-analysis"
+  | "partial-differential-equations"
+  | "combinatorics"
+  | "discrete-math"
+  | "differential-geometry"
+  | "complex-analysis";
 
 export interface Pt {
   x: number;
