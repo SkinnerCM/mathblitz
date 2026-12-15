@@ -1,6 +1,7 @@
 import type { Rng } from "../rng";
 import type { ChoiceSpec, Problem } from "../types";
 import { HINT_INT, buildProblem } from "./format";
+import { makeRingsAndFields } from "./rings";
 import { bandFor, yesNo } from "./support";
 
 const TIER = "abstract-algebra-groups" as const;
@@ -812,6 +813,7 @@ function evaluateIso(rng: Rng): Problem {
 
 export function makeGroups(rng: Rng, solved = 0): Problem {
   const band = bandFor(solved);
+  if (rng.next() < 0.45) return makeRingsAndFields(rng, band);
   if (band === "early") {
     return rng.pick([sumMod, productUnit, cayleyEntry, inverseAdditive, orderAdditive, applyCyclePoint])(rng);
   }

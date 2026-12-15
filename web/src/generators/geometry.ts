@@ -1,6 +1,7 @@
 import type { Rng } from "../rng";
 import type { Problem } from "../types";
 import { HINT_INT, HINT_PI, buildProblem } from "./format";
+import { bandFor, card } from "./support";
 
 const TRIPLES: readonly (readonly [number, number, number])[] = [
   [3, 4, 5],
@@ -164,6 +165,61 @@ function circle(rng: Rng): Problem {
   });
 }
 
-export function makeGeometry(rng: Rng): Problem {
-  return rng.pick([rectangle, triangleArea, pythagoras, thirdAngle, circle])(rng);
+/** 0 vertical, 1 corresponding, 2 alternate interior, 3 consecutive interior, 4 vertical then consecutive. */
+function parallelAngle(rng: Rng, code: 0 | 1 | 2 | 3 | 4, obtuse = false): Problem {
+  const given = obtuse ? rng.int(100, 150) : rng.int(20, 80);
+  const equal = code === 0 || code === 1 || code === 2;
+  const answer = equal ? given : 180 - given;
+  const asked =
+    code === 0
+      ? "a vertical angle to it"
+      : code === 1
+        ? "a corresponding angle"
+        : code === 2
+          ? "an alternate interior angle"
+          : code === 3
+            ? "a consecutive interior angle"
+            : "angle 3";
+  const prompt =
+    code === 4
+      ? `Two parallel lines are cut by a transversal. Angle 1 measures ${given}°. Angle 2 is vertical to angle 1, and angle 3 is consecutive interior to angle 2. What is angle 3, in degrees?`
+      : `Two parallel lines are cut by a transversal. One angle measures ${given}°. What is the measure, in degrees, of ${asked}?`;
+  return buildProblem({
+    tierId: "geometry",
+    prompt,
+    answer,
+    tolerance: 0,
+    formatHint: HINT_INT,
+    given: [given, code],
+    tex: `${given}^{\\circ} \\rightarrow ?`,
+    visual: card("parallel lines", [`${given}°`]),
+  });
+}
+
+export function makeGeometry(rng: Rng, solved = 0): Problem {
+  const band = bandFor(solved);
+  if (band === "early") {
+    return rng.pick([
+      rectangle,
+      triangleArea,
+      pythagoras,
+      circle,
+      (draw: Rng) => parallelAngle(draw, draw.int(0, 1) === 0 ? 0 : 1),
+    ])(rng);
+  }
+  if (band === "mid") {
+    return rng.pick([
+      circle,
+      thirdAngle,
+      pythagoras,
+      (draw: Rng) => parallelAngle(draw, 2),
+      (draw: Rng) => parallelAngle(draw, 3),
+    ])(rng);
+  }
+  return rng.pick([
+    circle,
+    pythagoras,
+    (draw: Rng) => parallelAngle(draw, 3, true),
+    (draw: Rng) => parallelAngle(draw, 4, draw.int(0, 1) === 0),
+  ])(rng);
 }

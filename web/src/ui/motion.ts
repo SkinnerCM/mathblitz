@@ -2301,6 +2301,7 @@ function unlockMotif(
   level: number,
   time: number,
   accent: string,
+  id?: string,
 ): void {
   const cx = width / 2;
   const cy = height * 0.4;
@@ -2311,7 +2312,17 @@ function unlockMotif(
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   const rest = settled(time);
-  if (level <= 2) {
+  if (id === "number-foundations" || (id == null && level === 2)) {
+    ctx.font = `600 54px ${SANS}`;
+    ctx.fillText("0.3 = 1/3", cx, cy);
+    return;
+  }
+  if (id === "number-sets" || (id == null && level === 3)) {
+    ctx.font = `600 42px ${SANS}`;
+    ctx.fillText("ℕ  ℤ  ℚ  ℝ", cx, cy);
+    return;
+  }
+  if (id === "roots" || id === "arithmetic" || (id == null && (level === 1 || level === 4))) {
     const scale = rest ? 1 : 1 + Math.sin(time * 2) * 0.035;
     ctx.save();
     ctx.translate(cx, cy);
@@ -2321,7 +2332,7 @@ function unlockMotif(
     ctx.restore();
     return;
   }
-  if (level === 3) {
+  if (id === "pre-algebra" || (id == null && level === 5)) {
     const slide = rest ? 0 : Math.sin(time * 1.7) * 16;
     ctx.font = "600 44px Cascadia Mono, Consolas, monospace";
     ctx.fillText("3x", cx - 78 - slide, cy);
@@ -2329,7 +2340,7 @@ function unlockMotif(
     ctx.fillText("12", cx + 82 + slide, cy);
     return;
   }
-  if (level === 6) {
+  if (id === "geometry" || (id == null && level === 8)) {
     ctx.beginPath();
     ctx.moveTo(cx, cy - 64);
     ctx.lineTo(cx + 86, cy + 52);
@@ -2341,7 +2352,7 @@ function unlockMotif(
     ctx.stroke();
     return;
   }
-  if (level === 7 || level === 8) {
+  if (id === "trigonometry" || id === "precalculus" || (id == null && (level === 9 || level === 10))) {
     const radius = Math.min(width, height) * 0.16;
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
@@ -2353,7 +2364,7 @@ function unlockMotif(
     ctx.stroke();
     return;
   }
-  if (level === 9) {
+  if (id === "calculus") {
     ctx.beginPath();
     for (let i = 0; i <= 36; i += 1) {
       const x = cx - 130 + (i / 36) * 260;
@@ -2371,7 +2382,7 @@ function unlockMotif(
     ctx.stroke();
     return;
   }
-  if (level >= 10) {
+  if ((id == null && level >= 11) || (id != null && id !== "algebra-1" && id !== "algebra-2" && level >= 10)) {
     wireCube(ctx, cx, cy, 78, rest ? 0.9 : time);
     return;
   }
@@ -2388,7 +2399,7 @@ function unlockMotif(
   dot(ctx, { x: cx + unit * 120, y: cy - 10 + unit * unit * 70 }, accent, 5);
 }
 
-export function mountBreakout(host: HTMLElement, tier: { level: number; title: string }): void {
+export function mountBreakout(host: HTMLElement, tier: { level: number; title: string; id?: string }): void {
   host.hidden = false;
   host.replaceChildren();
   const accent = ACCENT[tier.level] ?? GOLD;
@@ -2421,7 +2432,7 @@ export function mountBreakout(host: HTMLElement, tier: { level: number; title: s
     ctx.fillRect(0, 0, width, height);
     ctx.save();
     ctx.globalAlpha = settle;
-    unlockMotif(ctx, width, height, tier.level, time, accent);
+    unlockMotif(ctx, width, height, tier.level, time, accent, tier.id);
     ctx.fillStyle = "#f2f2f2";
     ctx.font = "600 28px Cascadia Mono, Consolas, monospace";
     ctx.textAlign = "center";

@@ -1,6 +1,8 @@
 import type { Rng } from "../rng";
 import type { Problem, Pt } from "../types";
 import { HINT_INT, HINT_INTS, buildProblem, hideAnswer } from "./format";
+import { makeFourier } from "./fourier";
+import { bandFor } from "./support";
 
 function ofY(slope: (y: number) => number): (x: number, y: number) => number {
   return (x, y) => slope(y) + x * 0;
@@ -250,7 +252,9 @@ function laplace(rng: Rng): Problem {
   });
 }
 
-export function makeDifferentialEquations(rng: Rng): Problem {
+export function makeDifferentialEquations(rng: Rng, solved = 0): Problem {
+  const band = bandFor(solved);
+  const fourier = (draw: Rng) => makeFourier(draw, band);
   return rng.pick([
     exponential,
     characteristic,
@@ -259,5 +263,6 @@ export function makeDifferentialEquations(rng: Rng): Problem {
     euler,
     integratingFactor,
     laplace,
+    fourier,
   ])(rng);
 }

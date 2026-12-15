@@ -7,8 +7,9 @@
  Date Created: 2024-08-02
  Last Modified: 2024-11-21
  Description:   MathBlitz is an interactive math practice game that helps users improve their arithmetic skills. 
-                The game offers four types of operations: Addition, Subtraction, Multiplication, and Division. 
-                Users can select an operation and choose the difficulty level (by specifying the number of digits). 
+                The game offers addition, subtraction, multiplication, division, and four advanced
+                subjects: combinatorics, discrete math, differential geometry, and complex analysis.
+                Users choose a difficulty (digit count, or tier 1-3 for an advanced subject). 
                 For each operation, a random math problem is generated, and the user must provide the correct answer. 
                 The user's score is updated based on their performance, and they can choose to continue or exit at any point.
 
@@ -36,7 +37,17 @@ class MathBlitz:
         self.op_dict = {'add': ['Addition', 'adding', '+'],
                         'sub': ['Subtraction', 'subtracting', '-'],
                         'mult': ['Multiplication', 'multiplying', '\u00D7'],
-                        'div': ['Division', 'dividing', '\u00F7']
+                        'div': ['Division', 'dividing', '\u00F7'],
+                        'nfnd': ['Number Foundations', 'number foundations', 'N',
+                                 'Repeating decimals, factor lists, greatest common factors, and least common multiples.'],
+                        'comb': ['Combinatorics', 'combinatorics', 'C',
+                                 'Permutations, combinations, binomial coefficients, and the pigeonhole principle.'],
+                        'disc': ['Discrete Math', 'discrete math', 'D',
+                                 'Sets, graph degree, modular arithmetic, and Boolean values.'],
+                        'dgeo': ['Differential Geometry', 'differential geometry', 'G',
+                                 'Curvature, plane tangent and normal vectors, and the Frenet frame.'],
+                        'cplx': ['Complex Analysis', 'complex analysis', 'Z',
+                                 'Complex arithmetic, modulus, conjugates, De Moivre, and contour integrals.']
                         }
 
 

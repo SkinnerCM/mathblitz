@@ -25,26 +25,41 @@ export interface Scored {
 
 const TOPIC_BASE: readonly Omit<Tier, "minScore">[] = [
   { id: "arithmetic", level: 1, title: "Arithmetic", summary: "Addition, subtraction, multiplication, and division." },
-  { id: "roots", level: 2, title: "Roots & Exponents", summary: "Square roots, cube roots, and integer powers." },
-  { id: "pre-algebra", level: 3, title: "Pre-algebra", summary: "Evaluate, combine like terms, and one-step equations." },
-  { id: "algebra-1", level: 4, title: "Algebra 1", summary: "Linear equations, slope, and function values." },
-  { id: "algebra-2", level: 5, title: "Algebra 2", summary: "Quadratics, logarithms, and exponent rules." },
-  { id: "geometry", level: 6, title: "Geometry", summary: "Area, perimeter, circles, and right triangles." },
-  { id: "trigonometry", level: 7, title: "Trigonometry", summary: "Special angles and right-triangle ratios." },
-  { id: "precalculus", level: 8, title: "Pre-calculus", summary: "Sequences, composition, and average rate of change." },
-  { id: "calculus", level: 9, title: "Calculus", summary: "Derivatives, integrals, limits, and series." },
-  { id: "linear-algebra", level: 10, title: "Linear Algebra", summary: "Matrices, determinants, and vectors." },
-  { id: "multivariable", level: 11, title: "Multivariable Calculus", summary: "Partial derivatives, gradients, limits, and multiple integrals." },
-  { id: "vector-calculus", level: 12, title: "Vector Calculus", summary: "Normals, divergence, curl, and line integrals." },
-  { id: "differential-equations", level: 13, title: "Differential Equations", summary: "First-order ODEs, characteristic roots, and slope fields." },
-  { id: "probability", level: 14, title: "Probability", summary: "Counting, conditional probability, and expectation." },
-  { id: "intermediate-linear-algebra", level: 15, title: "Intermediate Linear Algebra", summary: "Orthogonal complements, Gram-Schmidt, rank-nullity, and the spectral theorem." },
-  { id: "convex-optimization", level: 16, title: "Convex Optimization", summary: "Convexity, gradient steps, and simple constraints." },
-  { id: "statistics", level: 17, title: "Statistics", summary: "Standard errors, intervals, and hypothesis tests." },
-  { id: "tensors", level: 18, title: "Tensors", summary: "Order, outer products, contraction, and Kronecker products." },
-  { id: "matrix-calculus", level: 19, title: "Matrix Calculus", summary: "Gradients, Jacobians, and derivatives of det and trace." },
-  { id: "point-set-topology", level: 20, title: "Point-set Topology", summary: "Open sets, continuity, connectedness, and compactness." },
-  { id: "abstract-algebra-groups", level: 21, title: "Abstract Algebra: Groups", summary: "Cayley tables, orders, cosets, and small symmetric groups." },
+  { id: "number-foundations", level: 2, title: "Number Foundations", summary: "Repeating decimals, factor lists, greatest common factors, and least common multiples." },
+  { id: "number-sets", level: 3, title: "Number Sets", summary: "Classifying numbers as natural, whole, integer, rational, irrational, real, or complex." },
+  { id: "roots", level: 4, title: "Roots & Exponents", summary: "Square roots, cube roots, integer and negative powers, rational exponents, and simplified radicals." },
+  { id: "pre-algebra", level: 5, title: "Pre-algebra", summary: "Evaluate, combine like terms, and one-step equations." },
+  { id: "algebra-1", level: 6, title: "Algebra 1", summary: "Linear equations, slope, function values, and systems of lines." },
+  { id: "algebra-2", level: 7, title: "Algebra 2", summary: "Quadratics, vertices and intercepts, logarithms, exponent rules, the remainder theorem, and nonlinear systems." },
+  { id: "geometry", level: 8, title: "Geometry", summary: "Area, perimeter, circles, right triangles, and angles formed by a transversal." },
+  { id: "trigonometry", level: 9, title: "Trigonometry", summary: "Special angles, sine waves, identities, triangle side laws, and trig equations." },
+  { id: "precalculus", level: 10, title: "Pre-calculus", summary: "Sequences, composition, average rate of change, complex numbers, and conic sections." },
+  { id: "discrete-math", level: 11, title: "Discrete Math", summary: "Sets, graph degree, modular arithmetic, and Boolean values." },
+  { id: "combinatorics", level: 12, title: "Combinatorics", summary: "Permutations, combinations, binomial coefficients, and the pigeonhole principle." },
+  { id: "calculus", level: 13, title: "Calculus", summary: "Derivatives, integrals, the fundamental theorem, trigonometric substitution, u-substitution, integration by parts, epsilon-delta limits, series, continuity, even and odd symmetry, related rates, optimization, concavity, and increasing and decreasing intervals." },
+  { id: "linear-algebra", level: 14, title: "Linear Algebra", summary: "Matrices, determinants, vectors, singular values, orthogonal matrices, and projections." },
+  { id: "multivariable", level: 15, title: "Multivariable Calculus", summary: "Partial derivatives, gradients, limits, and multiple integrals." },
+  { id: "vector-calculus", level: 16, title: "Vector Calculus", summary: "Normals, divergence, curl, and line integrals." },
+  { id: "differential-geometry", level: 17, title: "Differential Geometry", summary: "Curvature, plane tangent and normal vectors, and the Frenet frame." },
+  { id: "differential-equations", level: 18, title: "Differential Equations", summary: "First-order ODEs, characteristic roots, slope fields, and Fourier coefficients, values, frequencies, Parseval averages, and sine or cosine symmetry." },
+  { id: "complex-analysis", level: 19, title: "Complex Analysis", summary: "Complex arithmetic, modulus, conjugates, De Moivre, and contour integrals." },
+  { id: "probability", level: 20, title: "Probability", summary: "Counting, conditional probability, and expectation." },
+  { id: "intermediate-linear-algebra", level: 21, title: "Intermediate Linear Algebra", summary: "Orthogonal complements, Gram-Schmidt, rank-nullity, and the spectral theorem." },
+  { id: "convex-optimization", level: 22, title: "Convex Optimization", summary: "Convexity, gradient steps, and simple constraints." },
+  { id: "statistics", level: 23, title: "Statistics", summary: "Standard errors, intervals, hypothesis tests, degrees of freedom, correlation, and regression." },
+  { id: "stochastic-processes", level: 24, title: "Stochastic Processes", summary: "Transition probabilities, steady states, absorption times, random walks, Poisson counts, and martingale checks." },
+  { id: "tensors", level: 25, title: "Tensors", summary: "Order, outer products, contraction, and Kronecker products." },
+  { id: "tensor-calculus", level: 26, title: "Tensor Calculus", summary: "Covariant derivatives, Christoffel symbols, Ricci scalars, index raising and lowering, and the divergence theorem." },
+  { id: "matrix-calculus", level: 27, title: "Matrix Calculus", summary: "Gradients, Jacobians, and derivatives of det and trace." },
+  { id: "point-set-topology", level: 28, title: "Point-set Topology", summary: "Open sets, continuity, connectedness, and compactness." },
+  { id: "general-topology", level: 29, title: "General Topology", summary: "Separation axioms, finer and coarser topologies, products, maps, bases, and subbases on finite spaces." },
+  { id: "differential-topology", level: 30, title: "Differential Topology", summary: "Tangent vectors, Hessian critical points, height functions, regularity, degree, and zeros of vector fields." },
+  { id: "abstract-algebra-groups", level: 31, title: "Abstract Algebra: Groups", summary: "Cayley tables, orders, cosets, small symmetric groups, rings, and fields." },
+  { id: "algebraic-geometry", level: 32, title: "Algebraic Geometry", summary: "Points on curves, degree, ideal membership, Bezout counts, and singular points." },
+  { id: "quantum-mechanics", level: 33, title: "Quantum Mechanics", summary: "State norms and probabilities, Pauli commutators, expectation values, energy eigenvalues, simple time evolution, and two-spin states." },
+  { id: "algebraic-topology", level: 34, title: "Algebraic Topology", summary: "Homology Betti numbers and torsion, Euler characteristic, boundary image and kernel ranks, free fundamental-group rank, Jones values, and covering-sheet counts." },
+  { id: "real-analysis", level: 35, title: "Real Analysis", summary: "Countability of the integers, rationals, and algebraic numbers, diagonal listings, bijections, power sets, and equinumerous finite sets." },
+  { id: "partial-differential-equations", level: 36, title: "Partial Differential Equations", summary: "Classification, Laplace sine coefficients, heat decay, wave frequencies, and separation constants." },
 ];
 
 /** Arithmetic stays at 100. Each later topic is worth double the one before it. */
@@ -95,13 +110,27 @@ function scoreOf(value: number): number {
   return Number.isFinite(value) ? value : 0;
 }
 
-/** Tier 1 is always open. Each later tier needs the previous topic's solves and the best-score bar. */
+/** True when any topic later in the curriculum already has a solve. */
+function laterSolved(progress: Progress, tier: Tier): boolean {
+  return TIERS.some((other) => other.level > tier.level && solvedCount(progress, other.id) > 0);
+}
+
+/** The previous topic's advance gate: a full clear, or any solve on a later topic. */
+function gateCleared(progress: Progress, tier: Tier): boolean {
+  return solvedCount(progress, tier.id) >= clearsToAdvance(tier.level) || laterSolved(progress, tier);
+}
+
+/**
+ * Tier 1 is always open.
+ * A topic opens at once when it has a solve, or when any later topic does.
+ * Otherwise the previous topic must be open, its advance gate must be met, and the score bar must be reached.
+ */
 export function tierIsOpen(progress: Progress, tier: Tier): boolean {
   if (tier.level === 1) return true;
+  if (solvedCount(progress, tier.id) > 0 || laterSolved(progress, tier)) return true;
   const prev = TIERS[tier.level - 2];
   if (!prev || !tierIsOpen(progress, prev)) return false;
-  const proved = solvedCount(progress, prev.id) >= clearsToAdvance(prev.level);
-  return proved && scoreOf(progress.highWater) >= tier.minScore;
+  return gateCleared(progress, prev) && scoreOf(progress.highWater) >= tier.minScore;
 }
 
 export function unlockedTiers(progress: Progress): Tier[] {

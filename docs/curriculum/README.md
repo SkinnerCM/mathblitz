@@ -4,8 +4,8 @@ Design documents for the subjects that come after Probability (level 14).
 **Status: implemented.** Levels 15–21 are live tiers in
 `web/src/state/progression.ts`, each with a generator in
 `web/src/generators/` (`intermediateLinearAlgebra.ts`, `convexOptimization.ts`,
-`statistics.ts`, `tensors.ts`, `matrixCalculus.ts`, `pointSetTopology.ts`,
-`groups.ts`). The level 10 expansion is in `linearAlgebra.ts`. These docs remain
+`statistics.ts`, `stochasticProcesses.ts`, `tensors.ts`, `tensorCalculus.ts`, `matrixCalculus.ts`, `pointSetTopology.ts`, `generalTopology.ts`, `differentialTopology.ts`,
+`groups.ts`, `quantumMechanics.ts`, `algebraicTopology.ts`). The level 10 expansion is in `linearAlgebra.ts`. These docs remain
 the design reference; where a generator and a doc disagree, fix whichever is
 wrong rather than assuming the code is right.
 
@@ -20,6 +20,8 @@ wrong rather than assuming the code is right.
 | 19 | `matrix-calculus` | Matrix calculus | [matrix-calculus.md](matrix-calculus.md) | 26,214,400 | 40 |
 | 20 | `point-set-topology` | Point-set topology | [point-set-topology.md](point-set-topology.md) | 52,428,800 | 42 |
 | 21 | `abstract-algebra-groups` | Abstract algebra: groups | [abstract-algebra-groups.md](abstract-algebra-groups.md) | 104,857,600 | none (last tier) |
+
+The table above is the original sketch. On the live ladder, statistics is level 23 and [stochastic-processes.md](stochastic-processes.md) is level 24, after statistics. Tensors is level 25 and [tensor-calculus.md](tensor-calculus.md) is level 26, inserted before matrix calculus, which is now level 27. Point-set topology is level 28. [general-topology.md](general-topology.md) is level 29 and [differential-topology.md](differential-topology.md) is level 30, both after point-set topology. Groups is level 31. [algebraic-geometry.md](algebraic-geometry.md) is level 32, after groups. [quantum-mechanics.md](quantum-mechanics.md) is level 33, after algebraic geometry. [algebraic-topology.md](algebraic-topology.md) is level 34, after quantum mechanics. [real-analysis.md](real-analysis.md) is level 35, after algebraic topology. [partial-differential-equations.md](partial-differential-equations.md) is level 36, after real analysis.
 
 Levels 15–19 are the five subjects named in `.mc_task.md`. Grok Build wrote
 them, and the huddle on task 1075 agreed the plan. Levels 20 (point-set

@@ -554,8 +554,92 @@ Opens after 42 correct point-set-topology answers and `highWater` ≥ 4,194,304,
 
 - Permutations here are elements of S_3 and S_4. Probability already asks for nPr and combinations. Do not ask "how many ways can you arrange 4 letters?"
 - The matrix of order 4 is one power count. It is not a determinant, a gradient, or an eigenvalue.
-- No rings, no fields, no Sylow theorems, no group actions, and no construction of a quotient group. Cosets are listed and counted only.
+- Rings and fields are in the section below. Sylow theorems, group actions, and the construction of a quotient group stay out. Cosets are listed and counted only.
 - Normal subgroups are left out. The subgroup test does not ask the player to prove normality.
+
+## Rings and fields
+
+These items are part of the live tier `abstract-algebra-groups` (level 31). About half of the draws on that tier are rings and fields. The other draws stay the group questions above. Answers are an integer, a short list, or a choice. No proofs.
+
+A ring here has addition and multiplication, both closed and associative, an identity for each, additive inverses, and both distributive laws. The multiplicative identity is required, so a set that contains 0 but no 1 fails identity. The check stops at the first failure, in this order: closure, associativity, identity, inverses, distributivity. The identity option is labeled multiplicative identity.
+
+### Ring axioms
+
+**Type.** Is it a ring, or which axiom fails. Every band. Choice.
+
+Prompt: Ring. The set is 0, 1, 2, 3. The modulus is 4. Addition is the sum. Multiplication is the product. Is this a ring? If not, which property fails?
+
+Answer: `ring`
+
+The set 0, 1 with modulus at least 3 fails closure. Multiplication defined as the sum fails distributivity. Multiplication defined as the difference fails associativity. Maximum and minimum on 0, 1, …, k fail additive inverses. The set 0, n/2 in the integers mod n, for n in 4, 8, 12, fails the multiplicative identity.
+
+### Zero divisors
+
+**Type.** Existence. Every band. Yes or no.
+
+Prompt: Zero divisors. In the integers mod 6, do two nonzero numbers multiply to 0?
+
+Answer: `yes`
+
+The answer is yes exactly when the modulus is composite.
+
+### Units
+
+**Type.** One inverse. First and middle bands, and half of the last band.
+
+Prompt: Units. In the integers mod 8, what is the multiplicative inverse of 3?
+
+Answer: `3`
+
+**Type.** The full unit list. Last band.
+
+Prompt: Units. List every unit in the integers mod 8, from smallest to largest.
+
+Answer: `1, 3, 5, 7`
+
+### Irreducibility
+
+**Type.** A monic quadratic, or a monic cubic on the last band. Yes or no.
+
+Prompt: Irreducible. The polynomial is x^2 plus 1 x plus 1, with coefficients mod 2. Is it irreducible?
+
+Work: at 0 the value is 1, and at 1 the value is 1 + 1 + 1 = 1 mod 2. No root, so the quadratic is irreducible.
+
+Answer: `yes`
+
+A cubic uses the same root test.
+
+### Field checks
+
+**Type.** Is Z_n a field. Every band. Yes or no.
+
+Prompt: Field. Are the integers mod 4 a field?
+
+Answer: `no`
+
+The integers mod n are a field exactly when n is prime.
+
+### Polynomial arithmetic
+
+**Type.** Evaluate, then one coefficient, then the coefficient list.
+
+Prompt: Polynomial. Modulus 5. Evaluate 2 x + 3 at x = 4. What is the value?
+
+Work: 8 + 3 = 11 ≡ 1 (mod 5).
+
+Answer: `1`
+
+A product of two linear polynomials asks for the coefficient of x^2, of x, or the constant, or for all three in that order.
+
+### Ideals
+
+**Type.** Subset of Z_n. Every band. Yes or no.
+
+Prompt: Ideal. The modulus is 6. The subset is 0, 2, 4. Is it an ideal of the integers mod 6?
+
+Answer: `yes`
+
+The subset is an ideal when it contains 0, sums stay inside it, and every residue times an element stays inside it. The whole ring, {0}, and the multiples of a divisor are ideals. {1} and {0, 1} are not, for a modulus greater than 2.
 
 ## Later visuals
 
