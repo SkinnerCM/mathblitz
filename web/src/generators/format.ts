@@ -182,12 +182,15 @@ export function angleTex(label: string): string {
  * Shared display cleanup for every generator.
  * Drops a printed exponent of 1, turns a 0 exponent into the coefficient,
  * drops a 0 coefficient term, writes 1x as x and -1x as -x, and joins double signs.
- * Leaves \\sum_{n=1}, \\frac{1}{n}, \\int_{0}, x^{10}, and 10x alone.
+ * Leaves \\sum_{n=1}, \\frac{1}{n}, \\int_{0}^{1}, x^{10}, and 10x alone.
+ * An upper limit of 1 is a bound, not an exponent, so it stays.
  */
+const LIMIT_OP = "\\\\(?:iiiint|iiint|iint|oint|int|sum|prod|coprod|lim)";
+
 export function cleanTex(tex: string): string {
   let next = tex;
-  next = next.replace(/\^\{1\}/g, "");
-  next = next.replace(/\^1(?!\d)/g, "");
+  next = next.replace(new RegExp(`(?<!${LIMIT_OP}_\\{[^{}]*\\})\\^\\{1\\}`, "g"), "");
+  next = next.replace(new RegExp(`(?<!${LIMIT_OP}_\\{[^{}]*\\}|${LIMIT_OP}_\\d)\\^1(?!\\d)`, "g"), "");
   next = next.replace(/(?<![\d.\\])([+\-])?(\d+)([a-zA-Z])\^\{0\}/g, "$1$2");
   next = next.replace(/(?<![\d.\\])([+\-])?(\d+)([a-zA-Z])\^0(?!\d)/g, "$1$2");
   next = next.replace(/(?<![\d.\\])([a-zA-Z])\^\{0\}/g, "1");
