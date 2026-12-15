@@ -1682,6 +1682,13 @@ body.is-centered .log {
   overflow-x: hidden;
 }
 
+/* A formula that still exceeds the column at the type floor may wrap. */
+.math.is-wrap .katex,
+.math.is-wrap .katex-html,
+.math.is-wrap .base {
+  white-space: normal;
+}
+
 body.is-centered .log .fn-f {
   color: #8ec8ff;
 }
@@ -2110,22 +2117,18 @@ body.is-secret .composer {
   100% { filter: brightness(1); }
 }
 
-body.is-centered.is-right .log,
 body.is-centered.is-right .expr-card,
 body.is-centered.is-right .space-readout,
-body.is-centered.is-wrong .log,
 body.is-centered.is-wrong .expr-card,
 body.is-centered.is-wrong .space-readout {
   transition: filter 0.12s linear;
 }
 
-body.is-centered.is-right .log,
 body.is-centered.is-right .expr-card,
 body.is-centered.is-right .space-readout {
   filter: drop-shadow(0 0 12px rgba(61, 220, 132, 0.95));
 }
 
-body.is-centered.is-wrong .log,
 body.is-centered.is-wrong .expr-card,
 body.is-centered.is-wrong .space-readout {
   filter: drop-shadow(0 0 12px rgba(255, 90, 106, 0.9));
@@ -2143,6 +2146,38 @@ body.is-centered.is-wrong[data-play="linear-algebra"] .composer > input {
   border: none;
   box-shadow: none;
   background: linear-gradient(to top, #4a1520 0 1px, #ff5a6a 1px 3px, transparent 3px);
+}
+
+/* Linear algebra and the topics after it. The answer line still changes
+   color. The formula is what fills the screen, so it glows too. No box. */
+body.is-centered.is-right[data-play="linear-algebra"] .log,
+body.is-centered.is-right[data-play="multivariable"] .log,
+body.is-centered.is-right[data-play="vector-calculus"] .log,
+body.is-centered.is-right[data-play="differential-equations"] .log,
+body.is-centered.is-right[data-play="probability"] .log,
+body.is-centered.is-right[data-play="intermediate-linear-algebra"] .log,
+body.is-centered.is-right[data-play="convex-optimization"] .log,
+body.is-centered.is-right[data-play="statistics"] .log,
+body.is-centered.is-right[data-play="tensors"] .log,
+body.is-centered.is-right[data-play="matrix-calculus"] .log,
+body.is-centered.is-right[data-play="point-set-topology"] .log,
+body.is-centered.is-right[data-play="abstract-algebra-groups"] .log {
+  filter: drop-shadow(0 0 6px #3ddc84) drop-shadow(0 0 16px rgba(61, 220, 132, 0.9));
+}
+
+body.is-centered.is-wrong[data-play="linear-algebra"] .log,
+body.is-centered.is-wrong[data-play="multivariable"] .log,
+body.is-centered.is-wrong[data-play="vector-calculus"] .log,
+body.is-centered.is-wrong[data-play="differential-equations"] .log,
+body.is-centered.is-wrong[data-play="probability"] .log,
+body.is-centered.is-wrong[data-play="intermediate-linear-algebra"] .log,
+body.is-centered.is-wrong[data-play="convex-optimization"] .log,
+body.is-centered.is-wrong[data-play="statistics"] .log,
+body.is-centered.is-wrong[data-play="tensors"] .log,
+body.is-centered.is-wrong[data-play="matrix-calculus"] .log,
+body.is-centered.is-wrong[data-play="point-set-topology"] .log,
+body.is-centered.is-wrong[data-play="abstract-algebra-groups"] .log {
+  filter: drop-shadow(0 0 6px #ff5a6a) drop-shadow(0 0 16px rgba(255, 90, 106, 0.9));
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -2362,6 +2397,13 @@ body.is-centered .math.fn-g {
     drop-shadow(0 0 12px rgba(255, 210, 122, 0.45));
 }
 
+/* Phone. The desktop pad keeps the glow inside the line, and it also pushes
+   the next line down behind the keypad. A short pad still holds the blur. */
+body.touch-input.is-centered .math.fn-f,
+body.touch-input.is-centered .math.fn-g {
+  padding-block: 12px;
+}
+
 body.is-centered .log {
   white-space: normal;
 }
@@ -2504,6 +2546,44 @@ body.is-centered .composer .answer-grid input.is-empty::placeholder {
   color: rgba(255, 90, 106, 0.85);
 }
 
+/* Matrix and vector answers are the grid, not the hidden text field.
+   Keep the white halo so the digits stay readable, and add the same
+   green or red the single answer line uses. */
+body.is-centered.is-right .answer-grid:not([hidden]),
+body.is-centered.is-wrong .answer-grid:not([hidden]) {
+  transition: filter 0.12s linear;
+}
+
+body.is-centered.is-right .answer-grid:not([hidden]) {
+  filter:
+    drop-shadow(0 0 1px #fff)
+    drop-shadow(0 0 4px rgba(255, 255, 255, 0.9))
+    drop-shadow(0 0 12px rgba(61, 220, 132, 0.95));
+}
+
+body.is-centered.is-wrong .answer-grid:not([hidden]) {
+  filter:
+    drop-shadow(0 0 1px #fff)
+    drop-shadow(0 0 4px rgba(255, 255, 255, 0.9))
+    drop-shadow(0 0 12px rgba(255, 90, 106, 0.95));
+}
+
+body.is-centered.is-right .composer .answer-grid input,
+body.is-centered.is-right .composer .answer-grid input.is-on,
+body.is-centered.is-right .composer .answer-grid input.is-empty {
+  background-color: transparent;
+  background-image: linear-gradient(to top, #0e3d24 0 2px, #3ddc84 2px 4px, transparent 4px);
+  box-shadow: none;
+}
+
+body.is-centered.is-wrong .composer .answer-grid input,
+body.is-centered.is-wrong .composer .answer-grid input.is-on,
+body.is-centered.is-wrong .composer .answer-grid input.is-empty {
+  background-color: transparent;
+  background-image: linear-gradient(to top, #4a1520 0 2px, #ff5a6a 2px 4px, transparent 4px);
+  box-shadow: none;
+}
+
 @keyframes answer-shake {
   20% { transform: translateX(-4px); }
   40% { transform: translateX(4px); }
@@ -2548,6 +2628,65 @@ body.touch-input.is-centered[data-play="pre-algebra"] .math:not(.fn-f):not(.fn-g
     drop-shadow(0 -1px 0 #fff)
     drop-shadow(1px 0 0 #fff)
     drop-shadow(-1px 0 0 #fff);
+}
+
+/* Black cloud outside the white glyph. Copies are shifted, never blurred
+   on top of the letter, so the white stays full size. */
+body.is-centered:has(.live-canvas):not([data-play="roots"]) .log,
+body.is-centered:has(.live-canvas):not([data-play="roots"]) .math:not(.fn-f):not(.fn-g),
+body.is-centered:has(.live-canvas):not([data-play="roots"]) .math:not(.fn-f):not(.fn-g) .katex,
+body.is-centered:has(.live-canvas):not([data-play="roots"]) .shape-ask:not([hidden]),
+body.is-centered:has(.live-canvas):not([data-play="roots"]) .shape-ask:not([hidden]) .katex,
+body.is-centered:has(.live-canvas):not([data-play="roots"]) .math:not(.fn-f):not(.fn-g) .katex-html *,
+body.is-centered:has(.live-canvas):not([data-play="roots"]) .shape-ask:not([hidden]) .katex-html * {
+  text-shadow:
+    1px 0 0 #000,
+    -1px 0 0 #000,
+    0 1px 0 #000,
+    0 -1px 0 #000,
+    1px 1px 0 #000,
+    -1px -1px 0 #000,
+    1px -1px 0 #000,
+    -1px 1px 0 #000,
+    2px 0 0 rgba(0, 0, 0, 0.55),
+    -2px 0 0 rgba(0, 0, 0, 0.55),
+    0 2px 0 rgba(0, 0, 0, 0.55),
+    0 -2px 0 rgba(0, 0, 0, 0.55);
+}
+
+body.touch-input.is-centered[data-play="pre-algebra"]:has(.live-canvas) .log,
+body.touch-input.is-centered[data-play="pre-algebra"]:has(.live-canvas) .math:not(.fn-f):not(.fn-g),
+body.touch-input.is-centered[data-play="pre-algebra"]:has(.live-canvas) .math:not(.fn-f):not(.fn-g) .katex,
+body.touch-input.is-centered[data-play="pre-algebra"]:has(.live-canvas) .math:not(.fn-f):not(.fn-g) .katex-html * {
+  -webkit-text-stroke: 0;
+  text-shadow: none;
+}
+
+body.touch-input.is-centered[data-play="pre-algebra"]:has(.live-canvas) .math:not(.fn-f):not(.fn-g) {
+  filter:
+    drop-shadow(0 1px 0 #fff)
+    drop-shadow(0 -1px 0 #fff)
+    drop-shadow(1px 0 0 #fff)
+    drop-shadow(-1px 0 0 #fff);
+}
+
+/* Every phone topic: the question column stays inside the screen, packed to
+   the top of the band above the keypad. Centering a tall question drops the
+   last line onto the keys. */
+body.touch-input.is-centered:has(.live-canvas) .scroll {
+  box-sizing: border-box;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: center;
+  padding-top: 0.35rem;
+  padding-left: max(10px, env(safe-area-inset-left));
+  padding-right: max(10px, env(safe-area-inset-right));
+}
+
+body.touch-input.is-centered:has(.live-canvas) .log,
+body.touch-input.is-centered:not(:has(.live-canvas)) .log {
+  width: 100%;
+  max-width: 100%;
 }
 
 /* Phone questions stay large enough to read. Pixels, so the 15px narrow-screen
@@ -2882,11 +3021,82 @@ body.touch-input.is-centered[data-play="pre-algebra"]:has(.live-canvas) .scroll 
   padding-top: 0;
 }
 
+/* Multivariable 3D. The question sits above the mesh. No black bar behind it. */
+body.is-centered[data-play="multivariable"]:has(.scene-surface) .terminal {
+  padding-bottom: 14%;
+}
+
+body.is-centered[data-play="multivariable"]:has(.scene-surface) .scroll {
+  position: relative;
+  inset: auto;
+  order: 1;
+  flex: 0 0 auto;
+  width: 100%;
+  max-height: none;
+  justify-content: center;
+  /* Below the score and the notch. Centered play zeroes the terminal padding. */
+  padding:
+    max(4.5rem, calc(env(safe-area-inset-top, 0px) + 3.25rem))
+    12px
+    0.65rem;
+  background: none;
+  z-index: 6;
+  overflow: visible;
+}
+
+body.is-centered[data-play="multivariable"]:has(.scene-surface) .math,
+body.is-centered[data-play="multivariable"]:has(.scene-surface) .math .katex-display {
+  overflow: visible;
+}
+
+body.is-centered[data-play="multivariable"]:has(.scene-surface) .stage {
+  position: relative;
+  inset: auto;
+  order: 2;
+  flex: 1 1 auto;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  left: auto;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  align-items: stretch;
+  justify-content: stretch;
+  z-index: 1;
+}
+
+body.is-centered[data-play="multivariable"]:has(.scene-surface) .scene-surface {
+  width: 100%;
+  height: 100%;
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-height: 0;
+}
+
+body.touch-input.is-centered[data-play="multivariable"]:has(.scene-surface) .terminal {
+  padding-bottom: calc(var(--keypad-h, 0px) + 4.75rem);
+}
+
+body.touch-input.is-centered[data-play="multivariable"]:has(.scene-surface) .scroll {
+  bottom: auto;
+  max-height: none;
+  overflow: visible;
+}
+
 /* The shape is the question. Keep the short label at the top so the figure
    can use the open band above the keypad. */
-body.touch-input.is-centered[data-play="geometry"]:has(.live-canvas) .scroll,
-body.touch-input.is-centered[data-play="trigonometry"]:has(.live-canvas) .scroll {
+body.touch-input.is-centered[data-play="geometry"]:has(.live-canvas) .scroll {
   top: max(0.55rem, env(safe-area-inset-top));
+  bottom: auto;
+  justify-content: flex-start;
+  padding-top: 0.15rem;
+}
+
+/* Trig is one short line. It was sharing the score row, so it starts just
+   under "score" and "best". */
+body.touch-input.is-centered[data-play="trigonometry"]:has(.live-canvas) .scroll {
+  top: calc(max(12px, env(safe-area-inset-top)) + 2.25rem);
   bottom: auto;
   justify-content: flex-start;
   padding-top: 0.15rem;
@@ -2971,6 +3181,19 @@ body.touch-input.is-centered .radical-preview.is-on {
   body.touch-input.is-centered[data-play="pre-algebra"]:has(.live-canvas) .composer {
     top: auto;
     bottom: max(0.45rem, env(safe-area-inset-bottom));
+  }
+
+  body.touch-input.is-centered[data-play="multivariable"]:has(.scene-surface) .terminal {
+    padding-bottom: 0.4rem;
+    padding-right: min(16.5rem, 42vw);
+  }
+
+  body.touch-input.is-centered[data-play="multivariable"]:has(.scene-surface) .scroll {
+    top: auto;
+    right: auto;
+    bottom: auto;
+    max-height: none;
+    overflow: visible;
   }
 }
 
