@@ -1749,11 +1749,28 @@ function cueAnswer(correct: boolean, current: Extract<Phase, { type: "answer" }>
   document.body.classList.add(correct ? "is-right" : "is-wrong");
   glowTimer = window.setTimeout(() => {
     const sameProblem = phase.type === "answer" && phase.problem === current.problem;
+    const shape = matrixStep?.kind === "grid" ? matrixStep : null;
     clearGlow();
     if (!sameProblem) return;
-    if (correct) startPlay(current.ctx);
-    else if (current.problem.matrix) showShapeStep();
-    else input.focus();
+    if (correct) {
+      startPlay(current.ctx);
+      return;
+    }
+    // A wrong matrix stays on the grid when the shape already matches, so the
+    // red glow is on the numbers they typed. A wrong shape goes back to rows × cols.
+    if (current.problem.matrix && shape) {
+      const rows = current.problem.matrix.length;
+      const cols = current.problem.matrix[0]?.length ?? 0;
+      if (shape.rows === rows && shape.cols === cols) {
+        gridInputs()[0]?.focus();
+        return;
+      }
+    }
+    if (current.problem.matrix) {
+      showShapeStep();
+      return;
+    }
+    input.focus();
   }, 500);
 }
 
