@@ -8,6 +8,10 @@ const style = readFileSync(
   fileURLToPath(new URL("../web/src/style.css", import.meta.url)),
   "utf8",
 );
+const motion = readFileSync(
+  fileURLToPath(new URL("../web/src/ui/motion.ts", import.meta.url)),
+  "utf8",
+);
 
 describe("music note", () => {
   it("fades in over 4 seconds and keeps its size", () => {
@@ -62,12 +66,68 @@ describe("responsive layout", () => {
     expect(style).not.toMatch(/data-play="pre-algebra"\] \.scroll \{[^}]*top:\s*max\(0\.4rem/);
   });
 
+  it("lights the answer line when the answer is right, not the question block", () => {
+    expect(style).toMatch(
+      /body\.is-centered\.is-right \.composer > input,[\s\S]{0,240}#3ddc84/,
+    );
+    expect(style).toMatch(
+      /body\.is-centered\.is-right \.composer \.answer-grid input,[\s\S]{0,280}#3ddc84/,
+    );
+    expect(style).toMatch(
+      /body\.is-centered\.is-wrong \.answer-grid:not\(\[hidden\]\) \{[^}]*rgba\(255, 90, 106/,
+    );
+    expect(style).not.toMatch(/body\.is-centered\.is-right \.log[\s,{]/);
+    expect(style).not.toMatch(/body\.is-centered\.is-wrong \.log[\s,{]/);
+  });
+
+  it("parks a multivariable question above the 3D surface", () => {
+    expect(motion).toMatch(/live-canvas scene-surface/);
+    expect(style).toMatch(
+      /body\.is-centered\[data-play="multivariable"\]:has\(\.scene-surface\) \.scroll \{[^}]*background:\s*none/,
+    );
+    expect(style).toMatch(
+      /body\.is-centered\[data-play="multivariable"\]:has\(\.scene-surface\) \.scroll \{[^}]*env\(safe-area-inset-top, 0px\) \+ 3\.25rem\)/,
+    );
+    expect(style).toMatch(
+      /body\.is-centered\[data-play="multivariable"\]:has\(\.scene-surface\) \.stage \{[^}]*flex:\s*1 1 auto/,
+    );
+  });
+
+  it("keeps the black cloud outside the white question glyphs", () => {
+    expect(style).toMatch(
+      /body\.is-centered:has\(\.live-canvas\):not\(\[data-play="roots"\]\) \.log,[\s\S]{0,700}1px 0 0 #000/,
+    );
+    expect(style).not.toMatch(
+      /body\.is-centered:has\(\.live-canvas\):not\(\[data-play="roots"\]\) \.log,[\s\S]{0,700}0 0 1px/,
+    );
+    expect(style).not.toMatch(/-webkit-text-stroke:\s*0\.9px/);
+    expect(style).not.toMatch(/body\.is-centered:has\(\.live-canvas\):not\(\[data-play="roots"\]\) \.log::before/);
+    expect(style).toMatch(
+      /body\.touch-input\.is-centered\[data-play="pre-algebra"\]:has\(\.live-canvas\) \.log,[\s\S]{0,500}text-shadow:\s*none/,
+    );
+  });
+
   it("puts a thin black cloud behind the white menu text", () => {
     expect(style).toMatch(
       /body:has\(#scroll\[data-mode="menu"\]\) \.log,[\s\S]{0,420}text-shadow:[\s\S]{0,160}0 0 8px rgba\(0, 0, 0, 0\.4\)/,
     );
     expect(style).toMatch(
       /body:has\(#scroll\[data-cloud\]\) \.log,[\s\S]{0,360}0 0 8px rgba\(0, 0, 0, 0\.4\)/,
+    );
+  });
+
+  it("drops the phone trig label below the score line", () => {
+    expect(style).toMatch(
+      /body\.touch-input\.is-centered\[data-play="trigonometry"\]:has\(\.live-canvas\) \.scroll \{[^}]*top:\s*calc\(max\(12px, env\(safe-area-inset-top\)\) \+ 2\.25rem\)/,
+    );
+  });
+
+  it("keeps phone function lines above the keypad", () => {
+    expect(style).toMatch(
+      /body\.touch-input\.is-centered \.math\.fn-f,[\s\S]{0,160}padding-block:\s*12px/,
+    );
+    expect(style).toMatch(
+      /body\.touch-input\.is-centered:has\(\.live-canvas\) \.scroll \{[^}]*justify-content:\s*flex-start/,
     );
   });
 
