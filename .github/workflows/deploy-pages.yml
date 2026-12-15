@@ -23,6 +23,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # The play link stays on the last good Pages deploy: "Lock the trig
+          # offset and the answer-line glow" (2026-12-15). Later commits stay
+          # on main and are not what players get. Delete this ref to publish main.
+          ref: 43a9759e0af5c325ef0a4c16450e0d5687741e3e
       - name: Configure Pages
         id: pages
         uses: actions/configure-pages@v5
